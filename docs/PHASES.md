@@ -100,7 +100,7 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 
 ---
 
-## Phase 5 — Daemon API, SSE Streaming & BullMQ Scheduler `[ ]`
+## Phase 5 — Daemon API, SSE Streaming & BullMQ Scheduler `[x]`
 
 **Goal:** Expose the production HTTP/SSE control plane and horizontally scalable background scheduling/worker runtime.
 

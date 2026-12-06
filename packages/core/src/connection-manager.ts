@@ -156,9 +156,11 @@ export class ConnectionManager {
         break;
 
       case "bearer": {
-        const token = secret.token;
+        const token = secret.token ?? secret.botToken;
         if (typeof token !== "string" || token.length === 0) {
-          throw new PluginAuthError(`Bearer connection '${connection.name}' is missing secret.token`);
+          throw new PluginAuthError(
+            `Bearer connection '${connection.name}' is missing secret.token (or secret.botToken)`,
+          );
         }
         headers.authorization = `Bearer ${token}`;
         break;

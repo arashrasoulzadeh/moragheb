@@ -1,0 +1,21 @@
+import { PluginRegistry } from "@moragheb/core";
+import { grafanaPlugin } from "@moragheb/plugin-grafana";
+import { httpMonitorPlugin } from "@moragheb/plugin-http-monitor";
+import { mcpBridgePlugin } from "@moragheb/plugin-mcp-bridge";
+import {
+  discordPlugin,
+  slackPlugin,
+  teamsPlugin,
+  telegramPlugin,
+} from "@moragheb/channels";
+
+export function createDefaultRegistry(): PluginRegistry {
+  return new PluginRegistry()
+    .registerSource(grafanaPlugin)
+    .registerSource(httpMonitorPlugin)
+    .registerSource(mcpBridgePlugin)
+    .registerChannel(telegramPlugin)
+    .registerChannel(slackPlugin)
+    .registerChannel(discordPlugin)
+    .registerChannel(teamsPlugin);
+}

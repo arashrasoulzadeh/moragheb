@@ -1,0 +1,127 @@
+import {
+  CircuitBreaker,
+  CooldownGuard,
+  RedisCoordinationStore,
+  SecretVault,
+  createDb,
+  createRedisClient,
+} from "@moragheb/db";
+import {
+  ConnectionManager,
+  WatchdogOrchestrator,
+  createCoreLogger,
+} from "@moragheb/core";
+import { ChannelGateway } from "@moragheb/channels";
+import { loadDaemonEnv } from "./config.js";
+import { EventStreamHub } from "./event-stream.js";
+import { createDefaultRegistry } from "./plugins.js";
+import { PostgresDaemonRepository } from "./repository.js";
+import { WatchdogScheduler } from "./scheduler.js";
+import { createDaemonServer } from "./server.js";
+import { DaemonService } from "./service.js";
+
+async function main(): Promise<void> {
+  const env = loadDaemonEnv();
+  const logger = createCoreLogger(env.LOG_LEVEL);
+
+  if (!env.MORAGHEB_VAULT_KEY) {
+    logger.warn("MORAGHEB_VAULT_KEY not set; using ephemeral key (secrets will not survive restart)");
+  }
+  if (!env.MORAGHEB_API_KEY) {
+    logger.warn("MORAGHEB_API_KEY not set; /api/* endpoints are running without API key auth");
+  }
+
+  const vault = new SecretVault(env.vaultKey);
+  const dbHandle = createDb(env.DATABASE_URL);
+  const redisMain = createRedisClient(env.REDIS_URL);
+  const redisPub = createRedisClient(env.REDIS_URL);
+  const redisSub = createRedisClient(env.REDIS_URL);
+
+  const coordStore = new RedisCoordinationStore(redisMain);
+  const registry = createDefaultRegistry();
+  const repo = new PostgresDaemonRepository(dbHandle.db, vault);
+  const connectionManager = new ConnectionManager({ vault, store: coordStore });
+  const circuitBreaker = new CircuitBreaker(coordStore);
+  const cooldownGuard = new CooldownGuard(coordStore);
+  const channelGateway = new ChannelGateway(coordStore, repo);
+  const eventHub = new EventStreamHub(redisPub, redisSub);
+
+  const orchestrator = new WatchdogOrchestrator({
+    registry,
+    connectionManager,
+    circuitBreaker,
+    cooldownGuard,
+    logger,
+    snapshotStore: repo,
+    webBaseUrl: env.WEB_BASE_URL,
+  });
+
+  let scheduler: WatchdogScheduler | null = null;
+
+  const service = new DaemonService({
+    repo,
+    registry,
+    connectionManager,
+    orchestrator,
+    channelGateway,
+    eventHub,
+    vault,
+    logger,
+    webBaseUrl: env.WEB_BASE_URL,
+    defaultLlm:
+      env.DEFAULT_LLM_PROVIDER && env.DEFAULT_LLM_MODEL
+        ? {
+            provider: env.DEFAULT_LLM_PROVIDER,
+            model: env.DEFAULT_LLM_MODEL,
+            baseUrl: env.DEFAULT_LLM_BASE_URL,
+          }
+        : undefined,
+    onScheduleChanged: async (schedule) => {
+      await scheduler?.syncSchedule(schedule);
+    },
+    onScheduleDeleted: async (scheduleId) => {
+      await scheduler?.removeSchedule(scheduleId);
+    },
+  });
+
+  scheduler = new WatchdogScheduler(
+    { url: env.REDIS_URL },
+    async (scheduleId) => {
+      await service.triggerSchedule(scheduleId);
+    },
+    logger,
+  );
+
+  // Sync persisted schedules into BullMQ on startup
+  const existingSchedules = await repo.listSchedules();
+  for (const schedule of existingSchedules) {
+    await scheduler.syncSchedule(schedule);
+  }
+  logger.info({ count: existingSchedules.length }, "Synchronized schedules with BullMQ");
+
+  const app = await createDaemonServer({
+    service,
+    apiKey: env.MORAGHEB_API_KEY,
+    logger: false,
+  });
+
+  await app.listen({ port: env.PORT, host: env.HOST });
+  logger.info({ host: env.HOST, port: env.PORT }, "Moragheb daemon listening");
+
+  const shutdown = async (signalName: string): Promise<void> => {
+    logger.info({ signalName }, "Shutting down Moragheb daemon...");
+    await app.close();
+    await scheduler?.close();
+    await Promise.allSettled([redisMain.quit(), redisPub.quit(), redisSub.quit()]);
+    await dbHandle.close();
+    process.exit(0);
+  };
+
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+}
+
+main().catch((error: unknown) => {
+  console.error("Moragheb daemon failed to start:", error);
+  process.exit(1);
+});

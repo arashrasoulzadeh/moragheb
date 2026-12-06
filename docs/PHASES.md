@@ -192,3 +192,14 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 - `packages/plugins/db-health`: Monitors PostgreSQL (query latency, connection saturation ratio, long-running/lock-blocked queries, read-only `db_pg_slow_queries` tool) and Redis (`PING` latency, `used_memory/maxmemory`, blocked clients, evictions, read-only `db_redis_info` tool).
 - `apps/daemon`: Added `GET /api/config/export` (safe secret-placeholder YAML export) and `POST /api/config/import` (live idempotent upsert + BullMQ/polling re-sync).
 - `apps/web`: Added **Run History** audit view (latency + LLM token usage) and **GitOps YAML** export/import view.
+
+---
+
+## Phase 11 — Sentry Plugin, CLI GitOps Commands & GitHub Actions CI `[x]`
+
+**Goal:** Add first-class Sentry error tracking correlation, CLI YAML import/export, and continuous integration on GitHub.
+
+**Deliverables:**
+- `packages/plugins/sentry`: Shared Sentry org Connection powering per-project Activations, historical `[from, to]` issue queries, event/user spike detection, deep links, and read-only `sentry_get_issue_latest_event` + `sentry_search_issues` Stage 2 tools.
+- `apps/cli`: Added `moragheb config export [--out <file>]` and `moragheb config import <file>`.
+- `.github/workflows/ci.yml`: Automated Node 22 + pnpm CI pipeline running `pnpm build`, `pnpm typecheck`, and `pnpm test`.

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFile, writeFile } from "node:fs/promises";
 import { Command } from "commander";
 import type { Severity } from "@moragheb/plugin-sdk";
 import { MoraghebApiClient, type CliStreamEvent, type RunResponse } from "./client.js";
@@ -261,6 +262,42 @@ export function buildCliProgram(
     .action(async (id: string) => {
       const res = await getClient().request("POST", `/api/incidents/${encodeURIComponent(id)}/resolve`, {});
       printOutput(res, () => `Incident ${id} resolved.`);
+    });
+
+  const cfgCmd = program.command("config").description("Export or import GitOps moragheb.yaml");
+  cfgCmd
+    .command("export")
+    .option("-o, --out <file>", "Write YAML to a file instead of stdout")
+    .action(async (cmdOpts: { out?: string }) => {
+      const res = await getClient().request<{ yaml: string }>("GET", "/api/config/export");
+      if (cmdOpts.out) {
+        await writeFile(cmdOpts.out, res.yaml, "utf8");
+        printOutput({ written: cmdOpts.out }, () => `Exported GitOps config to ${cmdOpts.out}`);
+      } else {
+        printOutput(res, () => res.yaml);
+      }
+    });
+  cfgCmd
+    .command("import")
+    .argument("<file>", "Path to moragheb.yaml file")
+    .action(async (file: string) => {
+      const yaml = await readFile(file, "utf8");
+      const res = await getClient().request<{
+        summary: {
+          connectionsCreated: number;
+          connectionsUpdated: number;
+          activationsCreated: number;
+          activationsUpdated: number;
+          schedulesCreated: number;
+          schedulesUpdated: number;
+        };
+      }>("POST", "/api/config/import", { yaml });
+      const s = res.summary;
+      printOutput(
+        res,
+        () =>
+          `Applied ${file}: Connections (+${s.connectionsCreated}/~${s.connectionsUpdated}), Activations (+${s.activationsCreated}/~${s.activationsUpdated}), Schedules (+${s.schedulesCreated}/~${s.schedulesUpdated})`,
+      );
     });
 
   return program;

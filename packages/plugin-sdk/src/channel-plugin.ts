@@ -85,9 +85,9 @@ export interface ChannelPlugin<
   TScope = Record<string, unknown>,
 > {
   readonly manifest: ChannelPluginManifest;
-  readonly connectionSchema: z.ZodType<TConn>;
-  readonly secretSchema: z.ZodType<TSecret>;
-  readonly activationSchema: z.ZodType<TScope>;
+  readonly connectionSchema: z.ZodType<TConn, z.ZodTypeDef, unknown>;
+  readonly secretSchema: z.ZodType<TSecret, z.ZodTypeDef, unknown>;
+  readonly activationSchema: z.ZodType<TScope, z.ZodTypeDef, unknown>;
 
   testConnection(ctx: ConnectionContext<TConn, TSecret>): Promise<HealthCheckResult>;
 

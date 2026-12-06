@@ -17,7 +17,7 @@ export interface PluginTool<TInput = unknown> {
   description: string;
   /** Enforced read-only invariant for all Stage 2 LLM drill-down tools. */
   readonly readOnly: true;
-  inputSchema: z.ZodType<TInput>;
+  inputSchema: z.ZodType<TInput, z.ZodTypeDef, unknown>;
   execute(input: TInput, signal: AbortSignal): Promise<PluginToolResult>;
 }
 
@@ -26,7 +26,7 @@ export function definePluginTool<TInput>(tool: PluginTool<TInput>): PluginTool<u
     name: tool.name,
     description: tool.description,
     readOnly: true,
-    inputSchema: tool.inputSchema as z.ZodType<unknown>,
+    inputSchema: tool.inputSchema as z.ZodType<unknown, z.ZodTypeDef, unknown>,
     async execute(rawInput: unknown, signal: AbortSignal): Promise<PluginToolResult> {
       const parsed = tool.inputSchema.parse(rawInput);
       return tool.execute(parsed, signal);
@@ -56,9 +56,9 @@ export interface SourcePlugin<
   TScope = Record<string, unknown>,
 > {
   readonly manifest: SourcePluginManifest;
-  readonly connectionSchema: z.ZodType<TConn>;
-  readonly secretSchema: z.ZodType<TSecret>;
-  readonly activationSchema: z.ZodType<TScope>;
+  readonly connectionSchema: z.ZodType<TConn, z.ZodTypeDef, unknown>;
+  readonly secretSchema: z.ZodType<TSecret, z.ZodTypeDef, unknown>;
+  readonly activationSchema: z.ZodType<TScope, z.ZodTypeDef, unknown>;
 
   testConnection(ctx: ConnectionContext<TConn, TSecret>): Promise<HealthCheckResult>;
 

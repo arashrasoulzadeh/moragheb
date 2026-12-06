@@ -11,7 +11,7 @@
 ## Core Architecture
 
 - **3-Layer Resource & Auth Model**:
-  1. **Plugin Types** (`grafana`, `http-monitor`, `mcp-bridge`, `telegram`, `slack`, `discord`, `teams`)
+  1. **Plugin Types** (`grafana`, `http-monitor`, `logs`, `mcp-bridge`, `telegram`, `slack`, `discord`, `teams`)
   2. **Connections / Auth Profiles** — Reusable, AES-256-GCM encrypted credentials shared across multiple activations (rotate once, update everywhere; Redis-locked OAuth2 refresh & rate limits)
   3. **Plugin Activations** — Independent scoped monitors or chat channels referencing a Connection (`grafana-payments`, `grafana-infra`, `slack-payments`, etc.)
 - **Hybrid Plugins**: Fast in-process TypeScript plugins + External MCP (`stdio` / Streamable HTTP) & polyglot Subprocess JSON-RPC 2.0 plugins (Python, Go, Rust, Bash).
@@ -53,6 +53,8 @@ pnpm db:migrate
 ```
 
 ### 3. Run Daemon + Web Dashboard
+
+*(Optional GitOps bootstrap)* Copy [moragheb.example.yaml](moragheb.example.yaml) to `moragheb.yaml` and set `MORAGHEB_CONFIG_FILE=./moragheb.yaml` in `.env` to auto-provision shared Connections, multi-scope Activations, Channels, and Schedules on startup.
 
 ```bash
 pnpm dev

@@ -170,3 +170,14 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
   - Live chat message progress edits (`updateMessage`) during Stage 1 & Stage 2 execution, plus Stage 1 summary responses for `/check` commands.
 - `apps/cli`: `--stream` SSE mode on `check`, `ask`, and `analyze` rendering live Stage 1 activation badges and Stage 2 LLM tool calls.
 - `apps/web`: Command Center live SSE investigation stream displaying real-time activation completions and LLM tool calls before rendering the final `IncidentReport`.
+
+---
+
+## Phase 9 — Log Collector Plugin & GitOps `moragheb.yaml` Bootstrap `[x]`
+
+**Goal:** Add first-class local file and Docker container log monitoring alongside declarative GitOps configuration bootstrapping.
+
+**Deliverables:**
+- `packages/plugins/logs`: Tail-bounded local log file reader + Docker Engine Unix socket/HTTP log collector with historical `[from, to]` filtering, regex error/ignore matching, and source-allowlisted `logs_search_pattern` Stage 2 tool.
+- `apps/daemon/src/bootstrap.ts`: Idempotent `MORAGHEB_CONFIG_FILE` YAML loader with `${ENV_VAR:-default}` secret interpolation directly into the AES-256-GCM vault, wiring shared Connections by `connectionName`.
+- `moragheb.example.yaml`: Ready-to-customize multi-activation production example.

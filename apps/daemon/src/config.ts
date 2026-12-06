@@ -10,6 +10,7 @@ export const DaemonEnvSchema = z.object({
   REDIS_URL: z.string().default("redis://localhost:6379"),
   MORAGHEB_VAULT_KEY: z.string().optional(),
   MORAGHEB_API_KEY: z.string().optional(),
+  MORAGHEB_CONFIG_FILE: z.string().optional(),
   WEB_BASE_URL: z.string().url().optional(),
   LOG_LEVEL: z.string().default("info"),
   DEFAULT_LLM_PROVIDER: z

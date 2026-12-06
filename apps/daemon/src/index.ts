@@ -12,6 +12,7 @@ import {
   createCoreLogger,
 } from "@moragheb/core";
 import { ChannelGateway } from "@moragheb/channels";
+import { loadAndApplyBootstrapFile } from "./bootstrap.js";
 import { ChannelPollingManager } from "./channel-poller.js";
 import { loadDaemonEnv } from "./config.js";
 import { EventStreamHub } from "./event-stream.js";
@@ -41,6 +42,11 @@ async function main(): Promise<void> {
   const coordStore = new RedisCoordinationStore(redisMain);
   const registry = createDefaultRegistry();
   const repo = new PostgresDaemonRepository(dbHandle.db, vault);
+
+  if (env.MORAGHEB_CONFIG_FILE) {
+    const summary = await loadAndApplyBootstrapFile(env.MORAGHEB_CONFIG_FILE, repo);
+    logger.info({ configFile: env.MORAGHEB_CONFIG_FILE, summary }, "Applied GitOps bootstrap config");
+  }
   const connectionManager = new ConnectionManager({ vault, store: coordStore });
   const circuitBreaker = new CircuitBreaker(coordStore);
   const cooldownGuard = new CooldownGuard(coordStore);

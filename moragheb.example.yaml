@@ -1,0 +1,132 @@
+# Example GitOps bootstrap configuration for Moragheb
+# Set MORAGHEB_CONFIG_FILE=./moragheb.yaml to sync automatically on daemon startup.
+# All ${ENV_VAR} placeholders are resolved from environment variables and encrypted via AES-256-GCM.
+version: 1
+
+connections:
+  # One shared Grafana auth profile powering multiple independent Grafana activations
+  - name: prod-grafana
+    pluginType: grafana
+    category: source
+    authType: bearer
+    config:
+      baseUrl: ${GRAFANA_URL:-http://localhost:3000}
+      orgId: 1
+    secret:
+      token: ${GRAFANA_SERVICE_ACCOUNT_TOKEN}
+
+  # Cloud LLM provider (Gemini / OpenAI / Anthropic)
+  - name: gemini-prod
+    pluginType: google
+    category: llm
+    authType: api_key
+    config:
+      model: gemini-2.5-flash
+      maxSteps: 6
+    secret:
+      apiKey: ${GOOGLE_GENERATIVE_AI_API_KEY}
+
+  # Local private LLM provider for localOnlyLlm: true activations
+  - name: local-ollama
+    pluginType: ollama
+    category: llm
+    authType: none
+    config:
+      model: qwen2.5:14b
+      baseUrl: ${OLLAMA_BASE_URL:-http://localhost:11434/v1}
+      isLocal: true
+
+  # Bidirectional Telegram bot (works behind NAT/VPN via enablePolling: true)
+  - name: ops-telegram
+    pluginType: telegram
+    category: channel
+    authType: bearer
+    config:
+      apiBaseUrl: https://api.telegram.org
+    secret:
+      botToken: ${TELEGRAM_BOT_TOKEN}
+      webhookSecretToken: ${TELEGRAM_WEBHOOK_SECRET}
+
+activations:
+  # Grafana Activation 1: Payments team scope
+  - name: grafana-payments
+    pluginType: grafana
+    category: source
+    connectionName: prod-grafana
+    tags: [payments, prod]
+    scope:
+      alertLabels:
+        team: payments
+      prometheusDatasourceUid: prom-main
+      lokiDatasourceUid: loki-main
+      annotationTags: [deploy, payments]
+      metricChecks:
+        - id: checkout_5xx
+          name: Checkout 5xx Rate
+          expr: sum(rate(http_requests_total{service="checkout",status=~"5.."}[5m]))
+          comparator: gt
+          thresholdWarning: 0.05
+          thresholdCritical: 0.2
+          unit: req/s
+
+  # Grafana Activation 2: Core Infrastructure scope (reuses prod-grafana auth!)
+  - name: grafana-infra
+    pluginType: grafana
+    category: source
+    connectionName: prod-grafana
+    tags: [infra, prod]
+    scope:
+      alertLabels:
+        team: infra
+      prometheusDatasourceUid: prom-main
+      lokiDatasourceUid: loki-main
+
+  # HTTP / Website Uptime Monitor (auto-fuses with PostgreSQL snapshot archive in historical mode)
+  - name: http-public-endpoints
+    pluginType: http-monitor
+    category: source
+    tags: [payments, prod]
+    scope:
+      targets:
+        - id: homepage
+          name: Public Site
+          url: https://example.com
+          maxLatencyWarningMs: 800
+          maxLatencyCriticalMs: 2500
+          checkTls: true
+
+  # Local / Docker Log Analyzer
+  - name: logs-app-containers
+    pluginType: logs
+    category: source
+    tags: [infra, prod]
+    scope:
+      sources:
+        - id: daemon-ctr
+          name: Moragheb Daemon Container
+          kind: docker
+          container: moragheb-daemon
+      errorCountWarning: 3
+      errorCountCritical: 15
+
+  # Bidirectional Telegram Ops Room
+  - name: telegram-ops-room
+    pluginType: telegram
+    category: channel
+    connectionName: ops-telegram
+    tags: [prod]
+    scope:
+      chatId: ${TELEGRAM_OPS_CHAT_ID}
+      allowedChatIds:
+        - ${TELEGRAM_OPS_CHAT_ID}
+      enablePolling: true
+
+schedules:
+  # Fast 5-minute production sweep: 0 LLM tokens when healthy, auto-escalates on anomaly
+  - name: prod-5m-watchdog
+    cron: "*/5 * * * *"
+    targetTags: [prod]
+    lookbackSeconds: 300
+    mode: anomaly_only
+    channels: [telegram-ops-room]
+    llmConnection: gemini-prod

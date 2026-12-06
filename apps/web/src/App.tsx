@@ -10,10 +10,13 @@ import {
   KeyRound,
   Layers,
   Play,
+  Plug,
+  Power,
   RefreshCw,
   Search,
   Shield,
   Terminal,
+  Trash2,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -30,7 +33,15 @@ import {
   type WebStreamEvent,
 } from "./api";
 
-type TabId = "command" | "incidents" | "runs" | "connections" | "activations" | "schedules" | "gitops";
+type TabId =
+  | "command"
+  | "incidents"
+  | "runs"
+  | "plugins"
+  | "connections"
+  | "activations"
+  | "schedules"
+  | "gitops";
 
 function severityClasses(severity: Severity): string {
   switch (severity) {
@@ -58,6 +69,7 @@ export function App() {
     { id: "command", label: "Command Center", icon: Terminal },
     { id: "incidents", label: "Incidents", icon: AlertTriangle },
     { id: "runs", label: "Run History", icon: History },
+    { id: "plugins", label: "Plugin Catalog", icon: Plug },
     { id: "connections", label: "Connections (Auth)", icon: KeyRound },
     { id: "activations", label: "Activations", icon: Layers },
     { id: "schedules", label: "Schedules", icon: Clock },
@@ -122,6 +134,7 @@ export function App() {
         {tab === "command" && <CommandCenterView />}
         {tab === "incidents" && <IncidentsView />}
         {tab === "runs" && <RunHistoryView />}
+        {tab === "plugins" && <PluginCatalogView />}
         {tab === "connections" && <ConnectionsView />}
         {tab === "activations" && <ActivationsView />}
         {tab === "schedules" && <SchedulesView />}
@@ -578,6 +591,11 @@ function ConnectionsView() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["connections"] }),
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/connections/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["connections"] }),
+  });
+
   return (
     <div className="space-y-6">
       <div>
@@ -673,12 +691,21 @@ function ConnectionsView() {
                 {c.healthMessage ? ` — ${c.healthMessage}` : ""}
               </div>
             </div>
-            <button
-              onClick={() => testMutation.mutate(c.id)}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium"
-            >
-              Test Connection
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => testMutation.mutate(c.id)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium"
+              >
+                Test Connection
+              </button>
+              <button
+                onClick={() => deleteMutation.mutate(c.id)}
+                title="Delete connection"
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 text-slate-400 hover:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -720,6 +747,27 @@ function ActivationsView() {
       setName("");
       void qc.invalidateQueries({ queryKey: ["activations"] });
     },
+  });
+
+  const toggleMutation = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      apiRequest("PATCH", `/api/activations/${id}`, { enabled }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["activations"] }),
+  });
+
+  const deleteActMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/activations/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["activations"] }),
+  });
+
+  const [testOutput, setTestOutput] = useState<string>("");
+  const testActMutation = useMutation({
+    mutationFn: (id: string) => apiRequest<RunResult>("POST", `/api/activations/${id}/test`, {}),
+    onSuccess: (res) =>
+      setTestOutput(
+        `Tested '${res.snapshots[0]?.activationName ?? res.runId}': severity=${res.overallSeverity}, latency=${res.durationMs}ms, signals=${res.snapshots[0]?.signals.length ?? 0}`,
+      ),
+    onError: (err: Error) => setTestOutput(`Test failed: ${err.message}`),
   });
 
   return (
@@ -797,15 +845,23 @@ function ActivationsView() {
         </button>
       </div>
 
+      {testOutput && (
+        <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2 text-xs text-slate-200 font-mono">
+          {testOutput}
+        </div>
+      )}
+
       <div className="space-y-2.5">
         {actsQuery.data?.activations.map((a) => (
           <div
             key={a.id}
-            className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 flex items-center justify-between gap-3"
+            className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 flex flex-wrap items-center justify-between gap-3"
           >
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-medium text-sm">{a.name}</span>
+                <span className={`font-medium text-sm ${a.enabled ? "" : "text-slate-500 line-through"}`}>
+                  {a.name}
+                </span>
                 <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">
                   {a.pluginType} · {a.category}
                 </span>
@@ -818,6 +874,34 @@ function ActivationsView() {
               <div className="text-xs text-slate-400 mt-1">
                 Tags: {a.tags.length > 0 ? a.tags.join(", ") : "none"} · Timeout: {a.timeoutMs}ms
               </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {a.category === "source" && (
+                <button
+                  onClick={() => testActMutation.mutate(a.id)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium"
+                >
+                  Test
+                </button>
+              )}
+              <button
+                onClick={() => toggleMutation.mutate({ id: a.id, enabled: !a.enabled })}
+                title={a.enabled ? "Disable activation" : "Enable activation"}
+                className={`p-1.5 rounded-lg text-xs ${
+                  a.enabled
+                    ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                    : "bg-slate-800 text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Power className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={() => deleteActMutation.mutate(a.id)}
+                title="Delete activation"
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 text-slate-400 hover:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
         ))}
@@ -847,6 +931,11 @@ function SchedulesView() {
 
   const triggerMutation = useMutation({
     mutationFn: (id: string) => apiRequest("POST", `/api/schedules/${id}/trigger`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["schedules"] }),
+  });
+
+  const deleteSchedMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/schedules/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["schedules"] }),
   });
 
@@ -908,12 +997,21 @@ function SchedulesView() {
                 Last run: {s.lastRunAt ? new Date(s.lastRunAt).toLocaleString() : "never"}
               </div>
             </div>
-            <button
-              onClick={() => triggerMutation.mutate(s.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium"
-            >
-              <Play className="h-3.5 w-3.5" /> Trigger Now
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => triggerMutation.mutate(s.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium"
+              >
+                <Play className="h-3.5 w-3.5" /> Trigger Now
+              </button>
+              <button
+                onClick={() => deleteSchedMutation.mutate(s.id)}
+                title="Delete schedule"
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-500/20 text-slate-400 hover:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -1073,6 +1171,110 @@ function GitOpsView() {
         placeholder="Click 'Export Current YAML' or paste a moragheb.yaml config here..."
         className="w-full rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
       />
+    </div>
+  );
+}
+
+function PluginCatalogView() {
+  const catalogQuery = useQuery({
+    queryKey: ["plugins"],
+    queryFn: () =>
+      apiRequest<{
+        sources: Array<{
+          type: string;
+          displayName: string;
+          version: string;
+          description: string;
+          requiresConnection: boolean;
+          capabilities: {
+            supportsLive: boolean;
+            supportsHistorical: boolean;
+            supportsDrillDownTools: boolean;
+          };
+        }>;
+        channels: Array<{
+          type: string;
+          displayName: string;
+          version: string;
+          description: string;
+          capabilities: {
+            supportsOutbound: boolean;
+            supportsInboundWebhook: boolean;
+            supportsInboundPolling: boolean;
+            supportsMessageEdit: boolean;
+            supportsThreads: boolean;
+          };
+        }>;
+      }>("GET", "/api/plugins"),
+  });
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-semibold">Installed Plugin Catalog</h2>
+        <p className="text-sm text-slate-400">
+          Built-in Source Plugins and Bidirectional Channel Plugins loaded by the Moragheb daemon.
+        </p>
+      </div>
+
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+          Source Plugins ({catalogQuery.data?.sources.length ?? 0})
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {catalogQuery.data?.sources.map((p) => (
+            <div key={p.type} className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-sm">{p.displayName}</span>
+                <code className="text-xs px-2 py-0.5 rounded bg-slate-800 text-indigo-300">{p.type}</code>
+              </div>
+              <p className="text-xs text-slate-400">{p.description}</p>
+              <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                {p.capabilities.supportsHistorical && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">Historical</span>
+                )}
+                {p.capabilities.supportsDrillDownTools && (
+                  <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300">Stage 2 Tools</span>
+                )}
+                {p.requiresConnection && (
+                  <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">Shared Auth</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+          Bidirectional Channel Plugins ({catalogQuery.data?.channels.length ?? 0})
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {catalogQuery.data?.channels.map((p) => (
+            <div key={p.type} className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-sm">{p.displayName}</span>
+                <code className="text-xs px-2 py-0.5 rounded bg-slate-800 text-sky-300">{p.type}</code>
+              </div>
+              <p className="text-xs text-slate-400">{p.description}</p>
+              <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                {p.capabilities.supportsInboundWebhook && (
+                  <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300">Webhook</span>
+                )}
+                {p.capabilities.supportsInboundPolling && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">NAT Polling</span>
+                )}
+                {p.capabilities.supportsMessageEdit && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300">Live Edits</span>
+                )}
+                {p.capabilities.supportsThreads && (
+                  <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300">Threads</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

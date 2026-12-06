@@ -203,3 +203,13 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 - `packages/plugins/sentry`: Shared Sentry org Connection powering per-project Activations, historical `[from, to]` issue queries, event/user spike detection, deep links, and read-only `sentry_get_issue_latest_event` + `sentry_search_issues` Stage 2 tools.
 - `apps/cli`: Added `moragheb config export [--out <file>]` and `moragheb config import <file>`.
 - `.github/workflows/ci.yml`: Automated Node 22 + pnpm CI pipeline running `pnpm build`, `pnpm typecheck`, and `pnpm test`.
+
+---
+
+## Phase 12 — Kubernetes Plugin & Web Dashboard Catalog/CRUD Polish `[x]`
+
+**Goal:** Add native Kubernetes cluster & pod health monitoring and complete self-service CRUD and plugin discovery in the Web Dashboard.
+
+**Deliverables:**
+- `packages/plugins/kubernetes`: Shared Kubernetes cluster Connection powering per-namespace/label Activations, pod CrashLoopBackOff/OOMKilled/restart monitoring, Warning event correlation, and namespace-locked `k8s_get_pod_logs` + `k8s_list_events` Stage 2 tools.
+- `apps/web`: Added live **Plugin Catalog** view with capability badges (`Historical`, `Stage 2 Tools`, `Webhook`, `NAT Polling`, `Live Edits`, `Threads`) plus Enable/Disable toggle, Test, and Delete actions across Connections, Activations, and Schedules.

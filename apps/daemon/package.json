@@ -19,6 +19,7 @@
     "@moragheb/plugin-db-health": "workspace:*",
     "@moragheb/plugin-grafana": "workspace:*",
     "@moragheb/plugin-http-monitor": "workspace:*",
+    "@moragheb/plugin-kubernetes": "workspace:*",
     "@moragheb/plugin-logs": "workspace:*",
     "@moragheb/plugin-mcp-bridge": "workspace:*",
     "@moragheb/plugin-sdk": "workspace:*",

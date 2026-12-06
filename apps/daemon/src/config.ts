@@ -4,6 +4,7 @@ import { generateVaultKeyHex } from "@moragheb/db";
 export const DaemonEnvSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   HOST: z.string().default("0.0.0.0"),
+  MORAGHEB_STORAGE: z.enum(["postgres", "memory"]).default("postgres"),
   DATABASE_URL: z
     .string()
     .default("postgresql://moragheb:moragheb@localhost:5432/moragheb"),

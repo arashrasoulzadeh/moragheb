@@ -32,6 +32,7 @@ import {
   type Severity,
   type WebStreamEvent,
 } from "./api";
+import { ACTIVATION_PRESETS, CONNECTION_PRESETS } from "./presets";
 
 type TabId =
   | "command"
@@ -606,7 +607,31 @@ function ConnectionsView() {
       </div>
 
       <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3">
-        <div className="text-sm font-medium">Create Connection</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-medium">Create Connection</div>
+          <select
+            defaultValue=""
+            onChange={(e) => {
+              const preset = CONNECTION_PRESETS.find((p) => p.label === e.target.value);
+              if (!preset) return;
+              setCategory(preset.category);
+              setPluginType(preset.pluginType);
+              setAuthType(preset.authType);
+              setConfigJson(JSON.stringify(preset.config, null, 2));
+              setSecretJson(
+                Object.keys(preset.secret).length > 0 ? JSON.stringify(preset.secret, null, 2) : "",
+              );
+            }}
+            className="rounded-lg bg-slate-950 border border-indigo-500/40 px-2.5 py-1 text-xs text-indigo-200"
+          >
+            <option value="">Load Preset Template...</option>
+            {CONNECTION_PRESETS.map((p) => (
+              <option key={p.label} value={p.label}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
           <input
             value={name}
@@ -780,6 +805,27 @@ function ActivationsView() {
       </div>
 
       <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-medium">Create Activation</div>
+          <select
+            defaultValue=""
+            onChange={(e) => {
+              const preset = ACTIVATION_PRESETS.find((p) => p.label === e.target.value);
+              if (!preset) return;
+              setCategory(preset.category);
+              setPluginType(preset.pluginType);
+              setScopeJson(JSON.stringify(preset.scope, null, 2));
+            }}
+            className="rounded-lg bg-slate-950 border border-indigo-500/40 px-2.5 py-1 text-xs text-indigo-200"
+          >
+            <option value="">Load Preset Template...</option>
+            {ACTIVATION_PRESETS.map((p) => (
+              <option key={p.label} value={p.label}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
           <input
             value={name}

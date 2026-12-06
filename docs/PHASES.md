@@ -213,3 +213,14 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 **Deliverables:**
 - `packages/plugins/kubernetes`: Shared Kubernetes cluster Connection powering per-namespace/label Activations, pod CrashLoopBackOff/OOMKilled/restart monitoring, Warning event correlation, and namespace-locked `k8s_get_pod_logs` + `k8s_list_events` Stage 2 tools.
 - `apps/web`: Added live **Plugin Catalog** view with capability badges (`Historical`, `Stage 2 Tools`, `Webhook`, `NAT Polling`, `Live Edits`, `Threads`) plus Enable/Disable toggle, Test, and Delete actions across Connections, Activations, and Schedules.
+
+---
+
+## Phase 13 — Notification Delivery Audit Trail, Zero-Docker Mode & Guided Presets `[x]`
+
+**Goal:** Complete operational auditability for outbound alerts and eliminate onboarding friction for local development and Web UI setup.
+
+**Deliverables:**
+- `packages/core` & `apps/daemon`: Persisted every outbound channel delivery outcome (`status`, `externalMessageId`, `externalThreadId`, `error`, `sentAt`) into `notification_deliveries` and exposed `GET /api/incidents/:id/deliveries`.
+- `apps/daemon`: Added opt-in `MORAGHEB_STORAGE=memory` mode so developers can launch `MORAGHEB_STORAGE=memory pnpm dev` instantly without Docker/Postgres/Redis.
+- `apps/web`: Added 13 Connection preset templates and 11 Activation preset templates (`apps/web/src/presets.ts`) for one-click JSON scaffolding.

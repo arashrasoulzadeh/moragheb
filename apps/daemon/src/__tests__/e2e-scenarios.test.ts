@@ -268,11 +268,29 @@ describe("Phase 7 E2E Watchdog Scenarios", () => {
 
     const outageRes1 = (
       await app.inject({ method: "POST", url: `/api/schedules/${sched.id}/trigger` })
-    ).json() as { stage2Executed: boolean; overallSeverity: string; notificationDecision: string };
+    ).json() as {
+      stage2Executed: boolean;
+      overallSeverity: string;
+      notificationDecision: string;
+      incident?: { id: string };
+    };
     expect(outageRes1.stage2Executed).toBe(true);
     expect(outageRes1.overallSeverity).toBe("critical");
     expect(outageRes1.notificationDecision).toBe("new");
     expect(slackDeliveries).toHaveLength(1);
+
+    // Verify notification delivery audit log was persisted
+    const delivRes = await app.inject({
+      method: "GET",
+      url: `/api/incidents/${outageRes1.incident!.id}/deliveries`,
+    });
+    expect(delivRes.statusCode).toBe(200);
+    const delivBody = delivRes.json() as {
+      deliveries: Array<{ status: string; externalMessageId: string }>;
+    };
+    expect(delivBody.deliveries).toHaveLength(1);
+    expect(delivBody.deliveries[0]?.status).toBe("sent");
+    expect(delivBody.deliveries[0]?.externalMessageId).toBe("1765049000.001");
 
     // Repeating inside cooldown suppresses duplicate Slack spam
     const outageRes2 = (

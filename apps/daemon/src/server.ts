@@ -482,6 +482,10 @@ export async function createDaemonServer(
     return service.followUpIncident(req.params.id, body.question);
   });
 
+  app.get<{ Params: { id: string } }>("/api/incidents/:id/deliveries", async (req) => ({
+    deliveries: await service.repo.listDeliveriesForIncident(req.params.id),
+  }));
+
   // Bidirectional Channel Plugin Webhooks (signature verified inside plugin)
   app.post<{ Params: { activationId: string } }>(
     "/webhooks/channels/:activationId",

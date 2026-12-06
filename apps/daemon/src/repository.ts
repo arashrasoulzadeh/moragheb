@@ -14,6 +14,7 @@ import {
   channelThreads,
   connections,
   incidents,
+  notificationDeliveries,
   runs,
   schedules,
   snapshots,
@@ -153,6 +154,19 @@ export interface IncidentRecord {
   updatedAt: string;
 }
 
+export interface DeliveryRecord {
+  id: string;
+  incidentId: string;
+  channelActivationId: string;
+  status: "pending" | "sent" | "failed" | "suppressed";
+  attempts: number;
+  externalMessageId: string | null;
+  externalThreadId: string | null;
+  error: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
 export interface DaemonRepository extends SnapshotStore, ChannelThreadStore {
   // Connections
   listConnections(): Promise<PublicConnection[]>;
@@ -221,6 +235,18 @@ export interface DaemonRepository extends SnapshotStore, ChannelThreadStore {
     status: "acknowledged" | "resolved",
     actor?: string,
   ): Promise<IncidentRecord | null>;
+
+  // Notification Deliveries
+  recordDelivery(input: {
+    incidentId: string;
+    channelActivationId: string;
+    status: "pending" | "sent" | "failed" | "suppressed";
+    externalMessageId?: string;
+    externalThreadId?: string;
+    error?: string;
+    sentAt?: Date;
+  }): Promise<DeliveryRecord>;
+  listDeliveriesForIncident(incidentId: string): Promise<DeliveryRecord[]>;
 }
 
 /**
@@ -243,6 +269,7 @@ export class InMemoryDaemonRepository implements DaemonRepository {
   private readonly snapshotsByRun = new Map<string, ActivationSnapshot[]>();
   private readonly allSnapshots: Array<{ runId: string; snap: ActivationSnapshot }> = [];
   private readonly incidentsMap = new Map<string, IncidentRecord>();
+  private readonly deliveriesByIncident = new Map<string, DeliveryRecord[]>();
   private readonly threadsMap = new Map<string, ThreadContextRecord>();
 
   constructor(private readonly vault: SecretVault) {}
@@ -636,6 +663,37 @@ export class InMemoryDaemonRepository implements DaemonRepository {
     context: ThreadContextRecord,
   ): Promise<void> {
     this.threadsMap.set(`${channelActivationId}:${externalChatId}:${externalThreadId}`, context);
+  }
+
+  async recordDelivery(input: {
+    incidentId: string;
+    channelActivationId: string;
+    status: "pending" | "sent" | "failed" | "suppressed";
+    externalMessageId?: string;
+    externalThreadId?: string;
+    error?: string;
+    sentAt?: Date;
+  }): Promise<DeliveryRecord> {
+    const rec: DeliveryRecord = {
+      id: randomUUID(),
+      incidentId: input.incidentId,
+      channelActivationId: input.channelActivationId,
+      status: input.status,
+      attempts: 1,
+      externalMessageId: input.externalMessageId ?? null,
+      externalThreadId: input.externalThreadId ?? null,
+      error: input.error ?? null,
+      sentAt: input.sentAt?.toISOString() ?? null,
+      createdAt: new Date().toISOString(),
+    };
+    const list = this.deliveriesByIncident.get(input.incidentId) ?? [];
+    list.push(rec);
+    this.deliveriesByIncident.set(input.incidentId, list);
+    return rec;
+  }
+
+  async listDeliveriesForIncident(incidentId: string): Promise<DeliveryRecord[]> {
+    return [...(this.deliveriesByIncident.get(incidentId) ?? [])];
   }
 }
 
@@ -1196,5 +1254,61 @@ export class PostgresDaemonRepository implements DaemonRepository {
           updatedAt: new Date(),
         },
       });
+  }
+
+  async recordDelivery(input: {
+    incidentId: string;
+    channelActivationId: string;
+    status: "pending" | "sent" | "failed" | "suppressed";
+    externalMessageId?: string;
+    externalThreadId?: string;
+    error?: string;
+    sentAt?: Date;
+  }): Promise<DeliveryRecord> {
+    const [row] = await this.db
+      .insert(notificationDeliveries)
+      .values({
+        incidentId: input.incidentId,
+        channelActivationId: input.channelActivationId,
+        status: input.status,
+        attempts: 1,
+        externalMessageId: input.externalMessageId ?? null,
+        externalThreadId: input.externalThreadId ?? null,
+        error: input.error ?? null,
+        sentAt: input.sentAt ?? null,
+      })
+      .returning();
+    return {
+      id: row!.id,
+      incidentId: row!.incidentId,
+      channelActivationId: row!.channelActivationId,
+      status: row!.status,
+      attempts: row!.attempts,
+      externalMessageId: row!.externalMessageId,
+      externalThreadId: row!.externalThreadId,
+      error: row!.error,
+      sentAt: row!.sentAt?.toISOString() ?? null,
+      createdAt: row!.createdAt.toISOString(),
+    };
+  }
+
+  async listDeliveriesForIncident(incidentId: string): Promise<DeliveryRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(notificationDeliveries)
+      .where(eq(notificationDeliveries.incidentId, incidentId))
+      .orderBy(desc(notificationDeliveries.createdAt));
+    return rows.map((row) => ({
+      id: row.id,
+      incidentId: row.incidentId,
+      channelActivationId: row.channelActivationId,
+      status: row.status,
+      attempts: row.attempts,
+      externalMessageId: row.externalMessageId,
+      externalThreadId: row.externalThreadId,
+      error: row.error,
+      sentAt: row.sentAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+    }));
   }
 }

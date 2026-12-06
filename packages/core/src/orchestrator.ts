@@ -13,6 +13,7 @@ import { Stage1Runner } from "./stage1-runner.js";
 import { Stage2Investigator, type Stage2LlmExecutor } from "./stage2-investigator.js";
 import type { SecretRedactor } from "./redactor.js";
 import type {
+  NotificationDeliveryOutcome,
   RunRequest,
   RunResult,
   SnapshotStore,
@@ -134,12 +135,13 @@ export class WatchdogOrchestrator {
         request.cooldownMs,
       );
 
+      let deliveries: NotificationDeliveryOutcome[] = [];
       if (
         decision.shouldNotify &&
         request.channelActivations &&
         request.channelActivations.length > 0
       ) {
-        await this.dispatchToChannels(
+        deliveries = await this.dispatchToChannels(
           request,
           {
             runId: request.runId,
@@ -166,6 +168,7 @@ export class WatchdogOrchestrator {
         incidentReport: stage2Output.report,
         fingerprint,
         notificationDecision: decision.reason,
+        deliveries,
         tokenUsage: stage2Output.tokenUsage,
         durationMs: Date.now() - startedAt,
       };
@@ -202,13 +205,13 @@ export class WatchdogOrchestrator {
     channelActivations: readonly StoredActivation[],
     connectionsById: ReadonlyMap<string, StoredConnection>,
     parentSignal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<NotificationDeliveryOutcome[]> {
     const enabledChannels = channelActivations.filter(
       (c) => c.enabled && c.category === "channel",
     );
 
-    await Promise.allSettled(
-      enabledChannels.map(async (channelActivation) => {
+    const settled = await Promise.allSettled(
+      enabledChannels.map(async (channelActivation): Promise<NotificationDeliveryOutcome> => {
         const plugin = this.options.registry.getChannel(channelActivation.pluginType);
         if (!plugin) {
           this.options.logger.warn(
@@ -219,7 +222,14 @@ export class WatchdogOrchestrator {
             },
             "Skipping unknown channel plugin type",
           );
-          return;
+          return {
+            channelActivationId: channelActivation.id,
+            channelActivationName: channelActivation.name,
+            pluginType: channelActivation.pluginType,
+            status: "failed",
+            error: `Unknown channel plugin type '${channelActivation.pluginType}'`,
+            sentAt: new Date().toISOString(),
+          };
         }
 
         const pluginLogger = createPluginLogger(this.options.logger, {
@@ -239,7 +249,7 @@ export class WatchdogOrchestrator {
           : null;
 
         const parsedScope = plugin.activationSchema.parse(channelActivation.scopeConfig);
-        await plugin.sendReport(
+        const sent = await plugin.sendReport(
           {
             runId: request.runId,
             activationId: channelActivation.id,
@@ -254,7 +264,32 @@ export class WatchdogOrchestrator {
           },
           outbound,
         );
+
+        return {
+          channelActivationId: channelActivation.id,
+          channelActivationName: channelActivation.name,
+          pluginType: channelActivation.pluginType,
+          status: "sent",
+          externalMessageId: sent.externalMessageId,
+          externalThreadId: sent.externalThreadId,
+          sentAt: new Date().toISOString(),
+        };
       }),
     );
+
+    return settled.map((res, idx) => {
+      const ch = enabledChannels[idx]!;
+      if (res.status === "fulfilled") {
+        return res.value;
+      }
+      return {
+        channelActivationId: ch.id,
+        channelActivationName: ch.name,
+        pluginType: ch.pluginType,
+        status: "failed",
+        error: res.reason instanceof Error ? res.reason.message : String(res.reason),
+        sentAt: new Date().toISOString(),
+      };
+    });
   }
 }

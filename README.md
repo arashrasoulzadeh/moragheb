@@ -27,7 +27,18 @@ See full diagrams and specs in:
 
 ## Quick Start (Local Development)
 
-### 1. Start PostgreSQL 16 + Redis 7
+### Instant Zero-Docker Demo Mode
+
+Want to try Moragheb in 10 seconds without PostgreSQL or Redis?
+
+```bash
+pnpm install && pnpm build
+MORAGHEB_STORAGE=memory pnpm dev
+# Daemon API:    http://localhost:4000
+# Web Dashboard: http://localhost:5173
+```
+
+### 1. Start PostgreSQL 16 + Redis 7 (Production / Persistent Mode)
 
 ```bash
 cp .env.example .env

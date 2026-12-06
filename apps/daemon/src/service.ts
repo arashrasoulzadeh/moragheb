@@ -326,6 +326,18 @@ export class DaemonService {
           fingerprint: result.fingerprint,
           report: result.incidentReport,
         });
+
+        for (const delivery of result.deliveries ?? []) {
+          await this.opts.repo.recordDelivery({
+            incidentId: incident.id,
+            channelActivationId: delivery.channelActivationId,
+            status: delivery.status,
+            externalMessageId: delivery.externalMessageId,
+            externalThreadId: delivery.externalThreadId,
+            error: delivery.error,
+            sentAt: new Date(delivery.sentAt),
+          });
+        }
       }
 
       await this.opts.repo.updateRun(runId, {

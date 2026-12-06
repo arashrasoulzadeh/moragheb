@@ -101,6 +101,17 @@ export interface RunRequest {
   onEvent?: (event: RunStreamEvent) => Promise<void> | void;
 }
 
+export interface NotificationDeliveryOutcome {
+  channelActivationId: string;
+  channelActivationName: string;
+  pluginType: string;
+  status: "sent" | "failed";
+  externalMessageId?: string;
+  externalThreadId?: string;
+  error?: string;
+  sentAt: string;
+}
+
 export interface RunResult {
   runId: string;
   mode: RunMode;
@@ -111,6 +122,7 @@ export interface RunResult {
   incidentReport?: IncidentReport;
   fingerprint?: string;
   notificationDecision?: "new" | "escalated" | "suppressed" | "none";
+  deliveries?: NotificationDeliveryOutcome[];
   tokenUsage?: TokenUsageRecord;
   durationMs: number;
 }

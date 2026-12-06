@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SecretVault, generateVaultKeyHex } from "@moragheb/db";
-import { applyBootstrapConfig, parseMoraghebYaml } from "../bootstrap.js";
+import { applyBootstrapConfig, exportConfigToYaml, parseMoraghebYaml } from "../bootstrap.js";
 import { InMemoryDaemonRepository } from "../repository.js";
 
 const SAMPLE_YAML = `
@@ -114,5 +114,12 @@ describe("GitOps moragheb.yaml bootstrap", () => {
     expect(await repo.listConnections()).toHaveLength(3);
     expect(await repo.listActivations()).toHaveLength(3);
     expect(await repo.listSchedules()).toHaveLength(1);
+
+    // Export YAML never discloses raw secrets and preserves connectionName references
+    const exportedYaml = await exportConfigToYaml(repo);
+    expect(exportedYaml).not.toContain("glsa_yaml_secret");
+    expect(exportedYaml).not.toContain("AIza_test_key");
+    expect(exportedYaml).toContain("connectionName: prod-grafana");
+    expect(exportedYaml).toContain("${MORAGHEB_SECRET_PROD_GRAFANA}");
   });
 });

@@ -181,3 +181,14 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 - `packages/plugins/logs`: Tail-bounded local log file reader + Docker Engine Unix socket/HTTP log collector with historical `[from, to]` filtering, regex error/ignore matching, and source-allowlisted `logs_search_pattern` Stage 2 tool.
 - `apps/daemon/src/bootstrap.ts`: Idempotent `MORAGHEB_CONFIG_FILE` YAML loader with `${ENV_VAR:-default}` secret interpolation directly into the AES-256-GCM vault, wiring shared Connections by `connectionName`.
 - `moragheb.example.yaml`: Ready-to-customize multi-activation production example.
+
+---
+
+## Phase 10 — PostgreSQL & Redis Health Plugin + GitOps Export/Import UI `[x]`
+
+**Goal:** Expand native infrastructure monitoring to databases/caches and make GitOps configuration management self-service from API and Web UI.
+
+**Deliverables:**
+- `packages/plugins/db-health`: Monitors PostgreSQL (query latency, connection saturation ratio, long-running/lock-blocked queries, read-only `db_pg_slow_queries` tool) and Redis (`PING` latency, `used_memory/maxmemory`, blocked clients, evictions, read-only `db_redis_info` tool).
+- `apps/daemon`: Added `GET /api/config/export` (safe secret-placeholder YAML export) and `POST /api/config/import` (live idempotent upsert + BullMQ/polling re-sync).
+- `apps/web`: Added **Run History** audit view (latency + LLM token usage) and **GitOps YAML** export/import view.

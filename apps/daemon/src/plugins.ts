@@ -1,4 +1,5 @@
 import { PluginRegistry } from "@moragheb/core";
+import { dbHealthPlugin } from "@moragheb/plugin-db-health";
 import { grafanaPlugin } from "@moragheb/plugin-grafana";
 import { httpMonitorPlugin } from "@moragheb/plugin-http-monitor";
 import { logsPlugin } from "@moragheb/plugin-logs";
@@ -15,6 +16,7 @@ export function createDefaultRegistry(): PluginRegistry {
     .registerSource(grafanaPlugin)
     .registerSource(httpMonitorPlugin)
     .registerSource(logsPlugin)
+    .registerSource(dbHealthPlugin)
     .registerSource(mcpBridgePlugin)
     .registerChannel(telegramPlugin)
     .registerChannel(slackPlugin)

@@ -16,6 +16,7 @@
     "@moragheb/channels": "workspace:*",
     "@moragheb/core": "workspace:*",
     "@moragheb/db": "workspace:*",
+    "@moragheb/plugin-db-health": "workspace:*",
     "@moragheb/plugin-grafana": "workspace:*",
     "@moragheb/plugin-http-monitor": "workspace:*",
     "@moragheb/plugin-logs": "workspace:*",

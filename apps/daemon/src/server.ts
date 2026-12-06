@@ -8,6 +8,11 @@ import {
   ConnectionCategorySchema,
   MoraghebError,
 } from "@moragheb/plugin-sdk";
+import {
+  applyBootstrapConfig,
+  exportConfigToYaml,
+  parseMoraghebYaml,
+} from "./bootstrap.js";
 import type { DaemonService } from "./service.js";
 
 export interface DaemonServerOptions {
@@ -206,6 +211,35 @@ export async function createDaemonServer(
 
   // Installed plugin catalog
   app.get("/api/plugins", async () => service.listPluginManifests());
+
+  // GitOps YAML Export & Import (secrets are NEVER exported)
+  app.get("/api/config/export", async (req, reply) => {
+    const yaml = await exportConfigToYaml(service.repo);
+    const accept = req.headers.accept ?? "";
+    if (accept.includes("text/yaml") || accept.includes("application/yaml")) {
+      return reply.type("text/yaml; charset=utf-8").send(yaml);
+    }
+    return { yaml };
+  });
+
+  app.post("/api/config/import", async (req) => {
+    const body = z.object({ yaml: z.string().min(1) }).parse(req.body);
+    const parsed = parseMoraghebYaml(body.yaml);
+    const summary = await applyBootstrapConfig(service.repo, parsed);
+
+    // Sync updated schedules and polling channels immediately
+    const [allScheds, allActs] = await Promise.all([
+      service.repo.listSchedules(),
+      service.repo.listActivations({ category: "channel" }),
+    ]);
+    for (const s of allScheds) {
+      await service.notifyScheduleChanged(s);
+    }
+    for (const a of allActs) {
+      await service.notifyActivationChanged(a);
+    }
+    return { summary };
+  });
 
   // Connections (Layer 2 Auth Profiles — NEVER returns raw secrets)
   app.get("/api/connections", async () => ({

@@ -236,3 +236,65 @@ export async function loadAndApplyBootstrapFile(
   const parsed = parseMoraghebYaml(yamlText, env);
   return applyBootstrapConfig(repo, parsed);
 }
+
+function toEnvSlug(name: string): string {
+  return name.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "");
+}
+
+/**
+ * Exports all Connections, Activations, and Schedules to clean GitOps YAML.
+ * Secret payloads are NEVER exported; connections with stored secrets emit a safe
+ * `${MORAGHEB_SECRET_<NAME>}` placeholder comment/field instead.
+ */
+export async function exportConfigToYaml(repo: DaemonRepository): Promise<string> {
+  const [conns, acts, scheds] = await Promise.all([
+    repo.listConnections(),
+    repo.listActivations(),
+    repo.listSchedules(),
+  ]);
+
+  const connNameById = new Map(conns.map((c) => [c.id, c.name]));
+  const actNameById = new Map(acts.map((a) => [a.id, a.name]));
+
+  const doc = {
+    version: 1,
+    connections: conns.map((c) => ({
+      name: c.name,
+      pluginType: c.pluginType,
+      category: c.category,
+      authType: c.authType,
+      config: c.config,
+      ...(c.hasSecret
+        ? { secret: { token: `\${MORAGHEB_SECRET_${toEnvSlug(c.name)}}` } }
+        : {}),
+    })),
+    activations: acts.map((a) => ({
+      name: a.name,
+      pluginType: a.pluginType,
+      category: a.category,
+      ...(a.connectionId && connNameById.has(a.connectionId)
+        ? { connectionName: connNameById.get(a.connectionId) }
+        : {}),
+      enabled: a.enabled,
+      tags: a.tags,
+      localOnlyLlm: a.localOnlyLlm,
+      timeoutMs: a.timeoutMs,
+      scope: a.scopeConfig,
+    })),
+    schedules: scheds.map((s) => ({
+      name: s.name,
+      cron: s.cron,
+      targetActivations: s.targetActivationIds.map((id) => actNameById.get(id) ?? id),
+      targetTags: s.targetTags,
+      lookbackSeconds: s.lookbackSeconds,
+      mode: s.mode,
+      channels: s.channelActivationIds.map((id) => actNameById.get(id) ?? id),
+      ...(s.llmConnectionId && connNameById.has(s.llmConnectionId)
+        ? { llmConnection: connNameById.get(s.llmConnectionId) }
+        : {}),
+      enabled: s.enabled,
+    })),
+  };
+
+  return YAML.stringify(doc);
+}

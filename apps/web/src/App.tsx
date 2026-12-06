@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  FileCode2,
+  History,
   KeyRound,
   Layers,
   Play,
@@ -28,7 +30,7 @@ import {
   type WebStreamEvent,
 } from "./api";
 
-type TabId = "command" | "incidents" | "connections" | "activations" | "schedules";
+type TabId = "command" | "incidents" | "runs" | "connections" | "activations" | "schedules" | "gitops";
 
 function severityClasses(severity: Severity): string {
   switch (severity) {
@@ -55,9 +57,11 @@ export function App() {
   const navItems: Array<{ id: TabId; label: string; icon: typeof Terminal }> = [
     { id: "command", label: "Command Center", icon: Terminal },
     { id: "incidents", label: "Incidents", icon: AlertTriangle },
+    { id: "runs", label: "Run History", icon: History },
     { id: "connections", label: "Connections (Auth)", icon: KeyRound },
     { id: "activations", label: "Activations", icon: Layers },
     { id: "schedules", label: "Schedules", icon: Clock },
+    { id: "gitops", label: "GitOps YAML", icon: FileCode2 },
   ];
 
   return (
@@ -117,9 +121,11 @@ export function App() {
       <main className="flex-1 p-5 md:p-8 max-w-6xl w-full mx-auto">
         {tab === "command" && <CommandCenterView />}
         {tab === "incidents" && <IncidentsView />}
+        {tab === "runs" && <RunHistoryView />}
         {tab === "connections" && <ConnectionsView />}
         {tab === "activations" && <ActivationsView />}
         {tab === "schedules" && <SchedulesView />}
+        {tab === "gitops" && <GitOpsView />}
       </main>
     </div>
   );
@@ -911,6 +917,162 @@ function SchedulesView() {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+function RunHistoryView() {
+  const runsQuery = useQuery({
+    queryKey: ["runs"],
+    queryFn: () =>
+      apiRequest<{
+        runs: Array<{
+          id: string;
+          mode: string;
+          triggerSource: string;
+          prompt: string | null;
+          status: string;
+          overallSeverity: Severity;
+          durationMs: number | null;
+          llmProvider: string | null;
+          llmModel: string | null;
+          tokenUsage: { totalTokens: number } | null;
+          createdAt: string;
+        }>;
+      }>("GET", "/api/runs?limit=50"),
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-xl font-semibold">Run History</h2>
+          <p className="text-sm text-slate-400">
+            Audit trail of live, scheduled, and specific-time forensic runs with latency and LLM token usage.
+          </p>
+        </div>
+        <button
+          onClick={() => runsQuery.refetch()}
+          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium"
+        >
+          Refresh
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        {runsQuery.data?.runs.map((r) => (
+          <div
+            key={r.id}
+            className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`px-2 py-0.5 rounded text-xs font-semibold uppercase border ${severityClasses(r.overallSeverity)}`}
+                >
+                  {r.overallSeverity}
+                </span>
+                <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 uppercase">
+                  {r.mode}
+                </span>
+                <span className="text-sm font-medium">{r.triggerSource}</span>
+                <span className="text-xs text-slate-500 font-mono">{r.id.slice(0, 8)}</span>
+              </div>
+              {r.prompt && <p className="text-xs text-slate-300">{r.prompt}</p>}
+            </div>
+            <div className="text-right text-xs text-slate-400 space-y-0.5">
+              <div>
+                {r.durationMs !== null ? `${r.durationMs}ms` : r.status} ·{" "}
+                {r.tokenUsage ? `${r.tokenUsage.totalTokens} tokens` : "0 LLM tokens"}
+              </div>
+              <div className="text-slate-500">{new Date(r.createdAt).toLocaleString()}</div>
+            </div>
+          </div>
+        ))}
+        {runsQuery.data?.runs.length === 0 && (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-8 text-center text-sm text-slate-400">
+            No runs recorded yet.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GitOpsView() {
+  const qc = useQueryClient();
+  const [yamlText, setYamlText] = useState("");
+  const [statusMsg, setStatusMsg] = useState("");
+
+  const exportMutation = useMutation({
+    mutationFn: () => apiRequest<{ yaml: string }>("GET", "/api/config/export"),
+    onSuccess: (data) => {
+      setYamlText(data.yaml);
+      setStatusMsg("Exported current configuration (secrets safely replaced by env placeholders).");
+    },
+  });
+
+  const importMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<{
+        summary: {
+          connectionsCreated: number;
+          connectionsUpdated: number;
+          activationsCreated: number;
+          activationsUpdated: number;
+          schedulesCreated: number;
+          schedulesUpdated: number;
+        };
+      }>("POST", "/api/config/import", { yaml: yamlText }),
+    onSuccess: (data) => {
+      const s = data.summary;
+      setStatusMsg(
+        `Applied YAML: Connections (+${s.connectionsCreated}/~${s.connectionsUpdated}), Activations (+${s.activationsCreated}/~${s.activationsUpdated}), Schedules (+${s.schedulesCreated}/~${s.schedulesUpdated}).`,
+      );
+      void qc.invalidateQueries();
+    },
+    onError: (err: Error) => setStatusMsg(`Import failed: ${err.message}`),
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-xl font-semibold">GitOps YAML Import / Export</h2>
+          <p className="text-sm text-slate-400">
+            Export safe <code>moragheb.yaml</code> snapshots (without raw secrets) or paste YAML to idempotently upsert Connections, Activations, and Schedules.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => exportMutation.mutate()}
+            className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium"
+          >
+            Export Current YAML
+          </button>
+          <button
+            onClick={() => importMutation.mutate()}
+            disabled={!yamlText.trim() || importMutation.isPending}
+            className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-medium"
+          >
+            Apply YAML
+          </button>
+        </div>
+      </div>
+
+      {statusMsg && (
+        <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-200">
+          {statusMsg}
+        </div>
+      )}
+
+      <textarea
+        rows={18}
+        value={yamlText}
+        onChange={(e) => setYamlText(e.target.value)}
+        placeholder="Click 'Export Current YAML' or paste a moragheb.yaml config here..."
+        className="w-full rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs font-mono text-slate-200 focus:outline-none focus:border-indigo-500"
+      />
     </div>
   );
 }

@@ -82,7 +82,7 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 
 ---
 
-## Phase 4 — Bidirectional Channel Plugins `[ ]`
+## Phase 4 — Bidirectional Channel Plugins `[x]`
 
 **Goal:** Enable both formatted alert delivery and interactive ChatOps (`/check`, `/ask`, `/analyze`, thread follow-ups) across all four target chat platforms.
 

@@ -21,6 +21,28 @@ importers:
         specifier: ^3.0.4
         version: 3.2.7(@types/node@22.20.7)
 
+  packages/channels:
+    dependencies:
+      '@moragheb/db':
+        specifier: workspace:*
+        version: link:../db
+      '@moragheb/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.7
+        version: 22.20.7
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.4
+        version: 3.2.7(@types/node@22.20.7)
+
   packages/core:
     dependencies:
       '@ai-sdk/anthropic':

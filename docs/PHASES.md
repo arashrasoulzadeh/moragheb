@@ -145,7 +145,7 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 
 ---
 
-## Phase 7 — Dev Sandbox, E2E Verification & Production Hardening `[ ]`
+## Phase 7 — Dev Sandbox, E2E Verification & Production Hardening `[x]`
 
 **Goal:** Validate real-world observability scenarios end-to-end and polish deployment ergonomics.
 

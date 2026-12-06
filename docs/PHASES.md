@@ -41,7 +41,7 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 
 ---
 
-## Phase 2 — Core Watchdog Engine & Two-Stage LLM Investigator `[ ]`
+## Phase 2 — Core Watchdog Engine & Two-Stage LLM Investigator `[x]`
 
 **Goal:** Build the fast, fault-isolated orchestration core, historical forensic fusion, redaction pipeline, and provider-agnostic LLM agent.
 

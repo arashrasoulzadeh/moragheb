@@ -5,10 +5,12 @@ import {
   PluginConfigError,
   normalizeTimeWindow,
   type HealthCheckResult,
+  type InboundEvent,
+  type IncidentReport,
   type RawWebhookRequest,
   type RunMode,
 } from "@moragheb/plugin-sdk";
-import type { SecretVault } from "@moragheb/db";
+import type { RunStreamEvent, SecretVault } from "@moragheb/db";
 import {
   ConnectionManager,
   PluginRegistry,
@@ -42,6 +44,8 @@ export interface DaemonServiceOptions {
   webBaseUrl?: string;
   onScheduleChanged?: (schedule: ScheduleRecord) => Promise<void>;
   onScheduleDeleted?: (scheduleId: string) => Promise<void>;
+  onActivationChanged?: (activation: StoredActivation) => Promise<void>;
+  onActivationDeleted?: (activationId: string) => Promise<void>;
 }
 
 export interface TriggerRunParams {
@@ -58,6 +62,51 @@ export interface TriggerRunParams {
   channelActivationIds?: string[];
   llmConnectionId?: string;
   skipLlm?: boolean;
+  onEvent?: (event: RunStreamEvent) => Promise<void> | void;
+}
+
+export type RunExecutionResponse = RunResult & { incident?: IncidentRecord | null };
+
+function buildStage1SummaryReport(result: RunResult): IncidentReport {
+  const findings = result.snapshots.flatMap((s) =>
+    s.findings.map((f) => ({ source: s.activationName, finding: f })),
+  );
+  const healthyCount = result.snapshots.filter((s) => s.severity === "ok").length;
+  const unhealthyNames = result.snapshots
+    .filter((s) => s.severity !== "ok")
+    .map((s) => s.activationName);
+
+  return {
+    severity: result.overallSeverity,
+    title:
+      findings.length > 0
+        ? `Stage 1 Check: ${findings.length} finding(s) across ${result.snapshots.length} activation(s)`
+        : `Stage 1 Check: All ${healthyCount} activation(s) healthy`,
+    summary:
+      findings.length > 0
+        ? `Detected issues in ${unhealthyNames.join(", ")} (${result.durationMs}ms).`
+        : `All ${healthyCount} monitored activation(s) passed deterministic Stage 1 checks in ${result.durationMs}ms.`,
+    rootCause:
+      findings.length > 0
+        ? findings
+            .slice(0, 3)
+            .map((item) => `[${item.source}] ${item.finding.title}: ${item.finding.message}`)
+            .join("; ")
+        : "No anomalies detected (0 LLM tokens used).",
+    confidence: "high",
+    affectedComponents: unhealthyNames,
+    timeline: [],
+    evidence: findings.slice(0, 5).map((item) => ({
+      source: item.source,
+      timestamp: item.finding.timestamp,
+      summary: `${item.finding.title} — ${item.finding.message}`,
+      deepLink: item.finding.deepLink,
+    })),
+    recommendations:
+      findings.length > 0
+        ? ["Reply in thread or run /ask for Stage 2 LLM root-cause investigation."]
+        : [],
+  };
 }
 
 export class DaemonService {
@@ -73,6 +122,10 @@ export class DaemonService {
 
   get eventHub(): EventStreamHub {
     return this.opts.eventHub;
+  }
+
+  get connectionManager(): ConnectionManager {
+    return this.opts.connectionManager;
   }
 
   listPluginManifests() {
@@ -156,10 +209,11 @@ export class DaemonService {
     });
   }
 
-  async executeRun(params: TriggerRunParams): Promise<{
-    result: RunResult;
-    incident: IncidentRecord | null;
-  } extends infer T ? RunResult & { incident?: IncidentRecord | null } : never> {
+  /**
+   * Starts a run asynchronously and returns immediately with `{ runId, streamUrl }`
+   * so Web UI and CLI clients can consume live SSE events while Stage 1 & Stage 2 execute.
+   */
+  async startRunAsync(params: TriggerRunParams): Promise<{ runId: string; streamUrl: string }> {
     const now = new Date();
     const lookbackMs = (params.lookbackSeconds ?? 300) * 1000;
     const window = normalizeTimeWindow({
@@ -169,12 +223,6 @@ export class DaemonService {
     });
 
     const allConnections = await this.opts.repo.listStoredConnections();
-    const connectionsById = new Map<string, StoredConnection>(
-      allConnections.map((c) => [c.id, c]),
-    );
-
-    const sourceActivations = await this.resolveTargetSources(params);
-    const channelActivations = await this.resolveTargetChannels(params);
     const llmConfig = params.skipLlm
       ? undefined
       : this.resolveLlmConfig(params.llmConnectionId, allConnections);
@@ -191,6 +239,64 @@ export class DaemonService {
       llmModel: llmConfig?.model ?? null,
     });
 
+    // Kick off execution on next tick so callers can immediately attach to /api/runs/:id/stream
+    queueMicrotask(() => {
+      void this.runPrepared(runId, params, window, allConnections, llmConfig).catch((err) => {
+        this.opts.logger.warn(
+          { runId, error: err instanceof Error ? err.message : String(err) },
+          "Async run ended with error",
+        );
+      });
+    });
+
+    return {
+      runId,
+      streamUrl: `/api/runs/${runId}/stream`,
+    };
+  }
+
+  async executeRun(params: TriggerRunParams): Promise<RunExecutionResponse> {
+    const now = new Date();
+    const lookbackMs = (params.lookbackSeconds ?? 300) * 1000;
+    const window = normalizeTimeWindow({
+      mode: params.mode,
+      from: params.from ?? new Date(now.getTime() - lookbackMs),
+      to: params.to ?? now,
+    });
+
+    const allConnections = await this.opts.repo.listStoredConnections();
+    const llmConfig = params.skipLlm
+      ? undefined
+      : this.resolveLlmConfig(params.llmConnectionId, allConnections);
+
+    const runId = randomUUID();
+    await this.opts.repo.createRun({
+      id: runId,
+      mode: params.mode,
+      triggerSource: params.triggerSource,
+      scheduleId: params.scheduleId ?? null,
+      prompt: params.prompt ?? null,
+      window,
+      llmProvider: llmConfig?.provider ?? null,
+      llmModel: llmConfig?.model ?? null,
+    });
+
+    return this.runPrepared(runId, params, window, allConnections, llmConfig);
+  }
+
+  private async runPrepared(
+    runId: string,
+    params: TriggerRunParams,
+    window: ReturnType<typeof normalizeTimeWindow>,
+    allConnections: readonly StoredConnection[],
+    llmConfig: LlmConfig | undefined,
+  ): Promise<RunExecutionResponse> {
+    const connectionsById = new Map<string, StoredConnection>(
+      allConnections.map((c) => [c.id, c]),
+    );
+    const sourceActivations = await this.resolveTargetSources(params);
+    const channelActivations = await this.resolveTargetChannels(params);
+
     try {
       const result = await this.opts.orchestrator.executeRun({
         runId,
@@ -203,7 +309,14 @@ export class DaemonService {
         connectionsById,
         llmConfig,
         channelActivations,
-        onEvent: (event) => this.opts.eventHub.publish(event),
+        onEvent: async (event) => {
+          // Defer run.completed until after incident & DB updates so SSE includes full report
+          if (event.type === "run.completed") {
+            return;
+          }
+          await this.opts.eventHub.publish(event);
+          await params.onEvent?.(event);
+        },
       });
 
       let incident: IncidentRecord | null = null;
@@ -223,7 +336,24 @@ export class DaemonService {
         completedAt: new Date(),
       });
 
-      return { ...result, incident };
+      const enriched: RunExecutionResponse = { ...result, incident };
+      const completedEvent: RunStreamEvent = {
+        runId,
+        type: "run.completed",
+        timestamp: new Date().toISOString(),
+        payload: {
+          overallSeverity: result.overallSeverity,
+          stage2Executed: result.stage2Executed,
+          fingerprint: result.fingerprint,
+          notificationDecision: result.notificationDecision,
+          durationMs: result.durationMs,
+          result: enriched,
+        },
+      };
+      await this.opts.eventHub.publish(completedEvent);
+      await params.onEvent?.(completedEvent);
+
+      return enriched;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       await this.opts.repo.updateRun(runId, {
@@ -239,7 +369,8 @@ export class DaemonService {
     incidentId: string,
     question: string,
     triggerSource = "api:follow_up",
-  ): Promise<RunResult & { incident?: IncidentRecord | null }> {
+    onEvent?: (event: RunStreamEvent) => Promise<void> | void,
+  ): Promise<RunExecutionResponse> {
     const existing = await this.opts.repo.getIncident(incidentId);
     if (!existing) {
       throw new MoraghebError("NOT_FOUND", `Incident '${incidentId}' not found`);
@@ -253,6 +384,7 @@ export class DaemonService {
       to: prevRun?.run.windowTo,
       triggerSource,
       prompt,
+      onEvent,
     });
   }
 
@@ -281,42 +413,31 @@ export class DaemonService {
       return { handled: true, challenge: { type: 1 } };
     }
 
-    const pluginLogger = createPluginLogger(this.opts.logger, {
-      activationId: activation.id,
-      connectionId: activation.connectionId ?? undefined,
-      pluginType: activation.pluginType,
-    });
-
-    const signal = AbortSignal.timeout(activation.timeoutMs);
-    const storedConn = activation.connectionId
-      ? await this.opts.repo.getConnectionStored(activation.connectionId)
-      : null;
-    const connCtx = storedConn
-      ? await this.opts.connectionManager.resolve(storedConn, signal, pluginLogger)
-      : null;
-
-    const parsedScope = plugin.activationSchema.parse(activation.scopeConfig) as Record<
-      string,
-      unknown
-    >;
-
-    const actCtx = {
-      runId: "webhook-ingress",
-      activationId: activation.id,
-      activationName: activation.name,
-      pluginType: activation.pluginType,
-      tags: activation.tags,
-      localOnlyLlm: activation.localOnlyLlm,
-      scope: parsedScope,
-      connection: connCtx,
-      signal,
-      logger: pluginLogger,
-    };
-
+    const actCtx = await this.buildChannelActivationContext(activation, "webhook-ingress");
     const event = await plugin.handleWebhook(actCtx, req);
     if (!event) {
       return { handled: false };
     }
+
+    const runId = await this.handleInboundEvent(activation, event);
+    return { handled: true, runId };
+  }
+
+  /**
+   * Shared inbound event handler used by BOTH webhooks and NAT-friendly polling listeners
+   * (e.g., Telegram long-polling). Supports live message progress edits where available.
+   */
+  async handleInboundEvent(
+    activation: StoredActivation,
+    event: InboundEvent,
+  ): Promise<string | undefined> {
+    const plugin = this.opts.registry.getChannel(activation.pluginType);
+    if (!plugin) {
+      throw new PluginConfigError(`Unknown channel plugin '${activation.pluginType}'`);
+    }
+
+    const actCtx = await this.buildChannelActivationContext(activation, "channel-inbound");
+    const parsedScope = actCtx.scope;
 
     const allowedChatIds = Array.isArray(parsedScope.allowedChatIds)
       ? (parsedScope.allowedChatIds as string[])
@@ -338,13 +459,92 @@ export class DaemonService {
             ? activation.tags
             : undefined;
 
-        let runResult: RunResult & { incident?: IncidentRecord | null };
+        const activationStatuses: Array<{
+          activationName: string;
+          status: "pending" | "ok" | "warning" | "critical" | "error";
+          latencyMs?: number;
+        }> = [];
+        let progressMessageId: string | undefined;
+
+        // Post initial progress placeholder & edit live if channel supports message edits
+        if (plugin.manifest.capabilities.supportsMessageEdit && plugin.updateMessage) {
+          try {
+            const initial = await plugin.sendReport(actCtx, {
+              runId: "pending",
+              mode: authorized.event.command === "analyze" ? "historical" : "live",
+              window: normalizeTimeWindow({
+                mode: "live",
+                from: new Date(),
+                to: new Date(),
+              }),
+              externalChatId: authorized.event.externalChatId,
+              externalThreadId: authorized.event.externalThreadId,
+              report: {
+                severity: "info",
+                title: "Moragheb investigating...",
+                summary: "Running Stage 1 parallel sweep across configured plugins.",
+                rootCause: "In progress",
+                confidence: "low",
+                affectedComponents: [],
+                timeline: [],
+                evidence: [],
+                recommendations: [],
+              },
+            });
+            progressMessageId = initial.externalMessageId;
+          } catch {
+            // Non-fatal: continue and send final message normally
+          }
+        }
+
+        const onProgressEvent = async (ev: RunStreamEvent): Promise<void> => {
+          if (!progressMessageId || !plugin.updateMessage) return;
+          if (ev.type === "stage1.activation_complete") {
+            const name = String(ev.payload.activationName ?? "plugin");
+            const sev = String(ev.payload.severity ?? "ok");
+            const status =
+              sev === "critical"
+                ? "critical"
+                : sev === "warning"
+                  ? "warning"
+                  : ev.payload.error
+                    ? "error"
+                    : "ok";
+            activationStatuses.push({
+              activationName: name,
+              status,
+              latencyMs: typeof ev.payload.latencyMs === "number" ? ev.payload.latencyMs : undefined,
+            });
+            await plugin
+              .updateMessage(actCtx, progressMessageId, {
+                runId: ev.runId,
+                phase: "stage1_collecting",
+                message: `Stage 1 completed ${activationStatuses.length} activation(s)...`,
+                activationStatuses,
+              })
+              .catch(() => undefined);
+          } else if (ev.type === "stage2.tool_call") {
+            const toolName = String(ev.payload.toolName ?? "tool");
+            await plugin
+              .updateMessage(actCtx, progressMessageId, {
+                runId: ev.runId,
+                phase: "stage2_investigating",
+                message: `Stage 2 LLM drilling down with ${toolName}...`,
+                activationStatuses,
+              })
+              .catch(() => undefined);
+          }
+        };
+
+        let runResult: RunExecutionResponse;
+        const triggerSource = `channel:${activation.pluginType}:${authorized.event.externalUserId}`;
 
         if (authorized.event.command === "reply" && authorized.threadContext?.incidentId) {
           runResult = await this.followUpIncident(
             authorized.threadContext.incidentId,
             authorized.event.text,
-            `channel:${activation.pluginType}:${authorized.event.externalUserId}`,
+            triggerSource,
+            onProgressEvent,
           );
         } else if (
           authorized.event.command === "analyze" &&
@@ -357,7 +557,8 @@ export class DaemonService {
             to: authorized.event.args.to,
             prompt: authorized.event.text || undefined,
             tags: tagFilter,
-            triggerSource: `channel:${activation.pluginType}:${authorized.event.externalUserId}`,
+            triggerSource,
+            onEvent: onProgressEvent,
           });
         } else {
           runResult = await this.executeRun({
@@ -365,39 +566,83 @@ export class DaemonService {
             prompt: authorized.event.text || undefined,
             tags: tagFilter,
             skipLlm: authorized.event.command === "check" && !authorized.event.text,
-            triggerSource: `channel:${activation.pluginType}:${authorized.event.externalUserId}`,
+            triggerSource,
+            onEvent: onProgressEvent,
           });
         }
 
         createdRunId = runResult.runId;
 
-        if (runResult.incidentReport) {
-          const sent = await plugin.sendReport(actCtx, {
-            runId: runResult.runId,
-            incidentId: runResult.incident?.id,
-            mode: runResult.mode,
-            window: runResult.window,
-            report: runResult.incidentReport,
-            externalChatId: authorized.event.externalChatId,
-            externalThreadId: authorized.event.externalThreadId,
-            webUrl: this.opts.webBaseUrl
-              ? `${this.opts.webBaseUrl.replace(/\/$/, "")}/runs/${runResult.runId}`
-              : undefined,
-          });
+        const finalReport = runResult.incidentReport ?? buildStage1SummaryReport(runResult);
+        const outboundPayload = {
+          runId: runResult.runId,
+          incidentId: runResult.incident?.id,
+          mode: runResult.mode,
+          window: runResult.window,
+          report: finalReport,
+          externalChatId: authorized.event.externalChatId,
+          externalThreadId: authorized.event.externalThreadId,
+          webUrl: this.opts.webBaseUrl
+            ? `${this.opts.webBaseUrl.replace(/\/$/, "")}/runs/${runResult.runId}`
+            : undefined,
+        };
 
-          if (sent.externalThreadId && runResult.incident) {
-            await this.opts.repo.upsertThread(
-              activation.id,
-              authorized.event.externalChatId,
-              sent.externalThreadId,
-              { incidentId: runResult.incident.id, lastRunId: runResult.runId },
-            );
-          }
+        let threadIdToStore = progressMessageId ?? authorized.event.externalThreadId;
+        if (progressMessageId && plugin.updateMessage) {
+          await plugin.updateMessage(actCtx, progressMessageId, outboundPayload);
+        } else {
+          const sent = await plugin.sendReport(actCtx, outboundPayload);
+          threadIdToStore = sent.externalThreadId ?? sent.externalMessageId;
+        }
+
+        if (threadIdToStore && runResult.incident) {
+          await this.opts.repo.upsertThread(
+            activation.id,
+            authorized.event.externalChatId,
+            threadIdToStore,
+            { incidentId: runResult.incident.id, lastRunId: runResult.runId },
+          );
         }
       },
     );
 
-    return { handled: true, runId: createdRunId };
+    return createdRunId;
+  }
+
+  async buildChannelActivationContext(activation: StoredActivation, runId: string) {
+    const plugin = this.opts.registry.getChannel(activation.pluginType);
+    if (!plugin) {
+      throw new PluginConfigError(`Unknown channel plugin '${activation.pluginType}'`);
+    }
+    const pluginLogger = createPluginLogger(this.opts.logger, {
+      activationId: activation.id,
+      connectionId: activation.connectionId ?? undefined,
+      pluginType: activation.pluginType,
+    });
+    const signal = AbortSignal.timeout(activation.timeoutMs);
+    const storedConn = activation.connectionId
+      ? await this.opts.repo.getConnectionStored(activation.connectionId)
+      : null;
+    const connCtx = storedConn
+      ? await this.opts.connectionManager.resolve(storedConn, signal, pluginLogger)
+      : null;
+    const parsedScope = plugin.activationSchema.parse(activation.scopeConfig) as Record<
+      string,
+      unknown
+    >;
+
+    return {
+      runId,
+      activationId: activation.id,
+      activationName: activation.name,
+      pluginType: activation.pluginType,
+      tags: activation.tags,
+      localOnlyLlm: activation.localOnlyLlm,
+      scope: parsedScope,
+      connection: connCtx,
+      signal,
+      logger: pluginLogger,
+    };
   }
 
   async notifyScheduleChanged(schedule: ScheduleRecord): Promise<void> {
@@ -406,6 +651,14 @@ export class DaemonService {
 
   async notifyScheduleDeleted(scheduleId: string): Promise<void> {
     await this.opts.onScheduleDeleted?.(scheduleId);
+  }
+
+  async notifyActivationChanged(activation: StoredActivation): Promise<void> {
+    await this.opts.onActivationChanged?.(activation);
+  }
+
+  async notifyActivationDeleted(activationId: string): Promise<void> {
+    await this.opts.onActivationDeleted?.(activationId);
   }
 
   private async resolveTargetSources(params: TriggerRunParams): Promise<StoredActivation[]> {

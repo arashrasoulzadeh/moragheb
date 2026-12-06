@@ -94,4 +94,72 @@ describe("@moragheb/cli", () => {
     const parsed = JSON.parse(jsonLines.join("\n")) as { runId: string };
     expect(parsed.runId).toBe("run-cli-1");
   });
+
+  it("streams live SSE events in `ask --stream` mode", async () => {
+    const sseBody = [
+      `event: run.started\ndata: ${JSON.stringify({ runId: "run-sse-1", type: "run.started", timestamp: "2026-12-06T14:20:00.000Z", payload: { mode: "live" } })}\n\n`,
+      `event: stage1.activation_complete\ndata: ${JSON.stringify({ runId: "run-sse-1", type: "stage1.activation_complete", timestamp: "2026-12-06T14:20:01.000Z", payload: { activationName: "grafana-payments", pluginType: "grafana", severity: "warning", latencyMs: 65 } })}\n\n`,
+      `event: stage2.tool_call\ndata: ${JSON.stringify({ runId: "run-sse-1", type: "stage2.tool_call", timestamp: "2026-12-06T14:20:02.000Z", payload: { activationName: "grafana-payments", toolName: "grafana_query_loki" } })}\n\n`,
+      `event: run.completed\ndata: ${JSON.stringify({
+        runId: "run-sse-1",
+        type: "run.completed",
+        timestamp: "2026-12-06T14:20:03.000Z",
+        payload: {
+          overallSeverity: "warning",
+          durationMs: 250,
+          result: {
+            runId: "run-sse-1",
+            mode: "live",
+            overallSeverity: "warning",
+            stage2Executed: true,
+            durationMs: 250,
+            snapshots: [],
+            incidentReport: {
+              severity: "warning",
+              title: "Streamed report title",
+              summary: "Streamed summary",
+              rootCause: "Streamed root cause",
+              confidence: "high",
+              affectedComponents: [],
+              timeline: [],
+              evidence: [],
+              recommendations: [],
+            },
+          },
+        },
+      })}\n\n`,
+    ].join("");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/runs/ask")) {
+        return new Response(
+          JSON.stringify({ runId: "run-sse-1", streamUrl: "/api/runs/run-sse-1/stream" }),
+          { status: 202 },
+        );
+      }
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sseBody));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+
+    const lines: string[] = [];
+    const program = buildCliProgram({
+      write: (t) => lines.push(t),
+      writeError: (t) => lines.push(t),
+    });
+
+    await program.parseAsync(["node", "moragheb", "ask", "check", "latency", "--stream"]);
+    const out = lines.join("\n");
+    expect(out).toContain("grafana-payments");
+    expect(out).toContain("grafana_query_loki");
+    expect(out).toContain("Streamed root cause");
+  });
 });

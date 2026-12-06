@@ -156,3 +156,17 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
   2. Synthetic outage -> Stage 1 anomaly -> Stage 2 Grafana Loki/PromQL drill-down -> deduplicated chat alert.
   3. Specific-time forensic query fusing Grafana historical data + archived HTTP monitor snapshots.
 - Production `Dockerfile`s for `daemon` and `web`, backup/key-rotation runbook, and final `README.md` quickstart.
+
+---
+
+## Phase 8 — Real-Time SSE Streaming UX & NAT-Friendly Channel Polling `[x]`
+
+**Goal:** Deliver live real-time progress across Web UI, CLI, and bidirectional chat channels without requiring public webhooks.
+
+**Deliverables:**
+- `apps/daemon`:
+  - `async: true` mode on `/api/runs/check`, `/api/runs/ask`, and `/api/runs/analyze` returning `202 Accepted` with `{ runId, streamUrl }` and enriched `run.completed` SSE payloads.
+  - `ChannelPollingManager` (`channel-poller.ts`) automatically starting/stopping NAT-friendly outbound polling listeners (e.g., Telegram `getUpdates` when `enablePolling: true`) on startup and activation CRUD changes.
+  - Live chat message progress edits (`updateMessage`) during Stage 1 & Stage 2 execution, plus Stage 1 summary responses for `/check` commands.
+- `apps/cli`: `--stream` SSE mode on `check`, `ask`, and `analyze` rendering live Stage 1 activation badges and Stage 2 LLM tool calls.
+- `apps/web`: Command Center live SSE investigation stream displaying real-time activation completions and LLM tool calls before rendering the final `IncidentReport`.

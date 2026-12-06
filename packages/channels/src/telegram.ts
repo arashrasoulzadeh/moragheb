@@ -23,6 +23,7 @@ export const TelegramActivationScopeSchema = z.object({
   chatId: z.string().min(1),
   allowedChatIds: z.array(z.string()).default([]),
   allowedUserIds: z.array(z.string()).default([]),
+  enablePolling: z.boolean().default(false),
   pollTimeoutSeconds: z.number().int().positive().max(60).default(25),
 });
 

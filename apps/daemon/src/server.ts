@@ -63,6 +63,7 @@ const CheckRunBody = z.object({
   tags: z.array(z.string()).optional(),
   lookbackSeconds: z.number().int().positive().optional(),
   channelActivationIds: z.array(z.string()).optional(),
+  async: z.boolean().default(false),
 });
 
 const AskRunBody = z.object({
@@ -72,6 +73,7 @@ const AskRunBody = z.object({
   lookbackSeconds: z.number().int().positive().optional(),
   channelActivationIds: z.array(z.string()).optional(),
   llmConnectionId: z.string().uuid().optional(),
+  async: z.boolean().default(false),
 });
 
 const AnalyzeRunBody = z.object({
@@ -82,6 +84,7 @@ const AnalyzeRunBody = z.object({
   tags: z.array(z.string()).optional(),
   channelActivationIds: z.array(z.string()).optional(),
   llmConnectionId: z.string().uuid().optional(),
+  async: z.boolean().default(false),
 });
 
 function verifyApiKey(expected: string, provided: string | undefined): boolean {
@@ -252,6 +255,7 @@ export async function createDaemonServer(
   app.post("/api/activations", async (req, reply) => {
     const body = CreateActivationBody.parse(req.body);
     const created = await service.repo.createActivation(body);
+    await service.notifyActivationChanged(created);
     return reply.code(201).send(created);
   });
 
@@ -265,12 +269,14 @@ export async function createDaemonServer(
     const body = UpdateActivationBody.parse(req.body);
     const updated = await service.repo.updateActivation(req.params.id, body);
     if (!updated) return reply.code(404).send({ error: "NOT_FOUND", message: "Activation not found" });
+    await service.notifyActivationChanged(updated);
     return updated;
   });
 
   app.delete<{ Params: { id: string } }>("/api/activations/:id", async (req, reply) => {
     const deleted = await service.repo.deleteActivation(req.params.id);
     if (!deleted) return reply.code(404).send({ error: "NOT_FOUND", message: "Activation not found" });
+    await service.notifyActivationDeleted(req.params.id);
     return { deleted: true };
   });
 
@@ -310,23 +316,27 @@ export async function createDaemonServer(
   });
 
   // Runs (Live Check, Live Ask, Specific-Time Forensic Analyze + SSE Stream)
-  app.post("/api/runs/check", async (req) => {
+  app.post("/api/runs/check", async (req, reply) => {
     const body = CheckRunBody.parse(req.body ?? {});
-    return service.executeRun({
-      mode: "live",
+    const params = {
+      mode: "live" as const,
       triggerSource: "api:check",
       activationIds: body.activationIds,
       tags: body.tags,
       lookbackSeconds: body.lookbackSeconds,
       channelActivationIds: body.channelActivationIds,
       skipLlm: true,
-    });
+    };
+    if (body.async) {
+      return reply.code(202).send(await service.startRunAsync(params));
+    }
+    return service.executeRun(params);
   });
 
-  app.post("/api/runs/ask", async (req) => {
+  app.post("/api/runs/ask", async (req, reply) => {
     const body = AskRunBody.parse(req.body);
-    return service.executeRun({
-      mode: "live",
+    const params = {
+      mode: "live" as const,
       triggerSource: "api:ask",
       prompt: body.prompt,
       activationIds: body.activationIds,
@@ -334,13 +344,17 @@ export async function createDaemonServer(
       lookbackSeconds: body.lookbackSeconds,
       channelActivationIds: body.channelActivationIds,
       llmConnectionId: body.llmConnectionId,
-    });
+    };
+    if (body.async) {
+      return reply.code(202).send(await service.startRunAsync(params));
+    }
+    return service.executeRun(params);
   });
 
-  app.post("/api/runs/analyze", async (req) => {
+  app.post("/api/runs/analyze", async (req, reply) => {
     const body = AnalyzeRunBody.parse(req.body);
-    return service.executeRun({
-      mode: "historical",
+    const params = {
+      mode: "historical" as const,
       triggerSource: "api:analyze",
       from: body.from,
       to: body.to,
@@ -349,7 +363,11 @@ export async function createDaemonServer(
       tags: body.tags,
       channelActivationIds: body.channelActivationIds,
       llmConnectionId: body.llmConnectionId,
-    });
+    };
+    if (body.async) {
+      return reply.code(202).send(await service.startRunAsync(params));
+    }
+    return service.executeRun(params);
   });
 
   app.get<{ Querystring: { limit?: string } }>("/api/runs", async (req) => {

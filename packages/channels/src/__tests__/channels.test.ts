@@ -97,7 +97,13 @@ describe("@moragheb/channels", () => {
       plugin: telegramPlugin,
       connectionConfig: { apiBaseUrl: "https://api.telegram.org" },
       secret: { botToken: "123:ABC" },
-      scope: { chatId: "-100123", allowedChatIds: [], allowedUserIds: [], pollTimeoutSeconds: 25 },
+      scope: {
+        chatId: "-100123",
+        allowedChatIds: [],
+        allowedUserIds: [],
+        enablePolling: false,
+        pollTimeoutSeconds: 25,
+      },
       sampleReport: SAMPLE_REPORT,
     });
     expect(tg.passed).toBe(true);

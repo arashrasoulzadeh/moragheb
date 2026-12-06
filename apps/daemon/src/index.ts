@@ -12,6 +12,7 @@ import {
   createCoreLogger,
 } from "@moragheb/core";
 import { ChannelGateway } from "@moragheb/channels";
+import { ChannelPollingManager } from "./channel-poller.js";
 import { loadDaemonEnv } from "./config.js";
 import { EventStreamHub } from "./event-stream.js";
 import { createDefaultRegistry } from "./plugins.js";
@@ -57,6 +58,7 @@ async function main(): Promise<void> {
   });
 
   let scheduler: WatchdogScheduler | null = null;
+  let channelPoller: ChannelPollingManager | null = null;
 
   const service = new DaemonService({
     repo,
@@ -82,7 +84,16 @@ async function main(): Promise<void> {
     onScheduleDeleted: async (scheduleId) => {
       await scheduler?.removeSchedule(scheduleId);
     },
+    onActivationChanged: async (activation) => {
+      await channelPoller?.syncActivation(activation);
+    },
+    onActivationDeleted: async (activationId) => {
+      await channelPoller?.stopActivation(activationId);
+    },
   });
+
+  channelPoller = new ChannelPollingManager(service, logger);
+  await channelPoller.syncAll();
 
   scheduler = new WatchdogScheduler(
     { url: env.REDIS_URL },
@@ -111,6 +122,7 @@ async function main(): Promise<void> {
   const shutdown = async (signalName: string): Promise<void> => {
     logger.info({ signalName }, "Shutting down Moragheb daemon...");
     await app.close();
+    await channelPoller?.stopAll();
     await scheduler?.close();
     await Promise.allSettled([redisMain.quit(), redisPub.quit(), redisSub.quit()]);
     await dbHandle.close();

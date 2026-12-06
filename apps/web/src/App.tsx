@@ -18,12 +18,14 @@ import {
   apiRequest,
   getStoredApiKey,
   setStoredApiKey,
+  streamRunRequest,
   type Activation,
   type IncidentRecord,
   type PublicConnection,
   type RunResult,
   type Schedule,
   type Severity,
+  type WebStreamEvent,
 } from "./api";
 
 type TabId = "command" | "incidents" | "connections" | "activations" | "schedules";
@@ -132,25 +134,40 @@ function CommandCenterView() {
   );
   const [toIso, setToIso] = useState(() => new Date().toISOString().slice(0, 16));
   const [lastRun, setLastRun] = useState<RunResult | null>(null);
+  const [liveEvents, setLiveEvents] = useState<WebStreamEvent[]>([]);
 
   const runMutation = useMutation({
     mutationFn: async () => {
+      setLiveEvents([]);
+      setLastRun(null);
       const tags = tag.trim() ? tag.split(",").map((t) => t.trim()).filter(Boolean) : undefined;
+      const onEvent = (ev: WebStreamEvent) => {
+        setLiveEvents((prev) => [...prev, ev]);
+      };
+
       if (mode === "check") {
-        return apiRequest<RunResult>("POST", "/api/runs/check", { tags });
+        return streamRunRequest("/api/runs/check", { tags }, onEvent);
       }
       if (mode === "analyze") {
-        return apiRequest<RunResult>("POST", "/api/runs/analyze", {
-          from: new Date(fromIso).toISOString(),
-          to: new Date(toIso).toISOString(),
-          prompt: prompt.trim() || undefined,
-          tags,
-        });
+        return streamRunRequest(
+          "/api/runs/analyze",
+          {
+            from: new Date(fromIso).toISOString(),
+            to: new Date(toIso).toISOString(),
+            prompt: prompt.trim() || undefined,
+            tags,
+          },
+          onEvent,
+        );
       }
-      return apiRequest<RunResult>("POST", "/api/runs/ask", {
-        prompt: prompt.trim() || "Analyze all enabled plugins and report any problems.",
-        tags,
-      });
+      return streamRunRequest(
+        "/api/runs/ask",
+        {
+          prompt: prompt.trim() || "Analyze all enabled plugins and report any problems.",
+          tags,
+        },
+        onEvent,
+      );
     },
     onSuccess: (data) => setLastRun(data),
   });
@@ -249,6 +266,47 @@ function CommandCenterView() {
           </div>
         )}
       </div>
+
+      {liveEvents.length > 0 && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span className="font-semibold uppercase tracking-wider text-slate-300">
+              Live SSE Investigation Stream
+            </span>
+            <span>{runMutation.isPending ? "Streaming..." : `${liveEvents.length} events`}</span>
+          </div>
+          <div className="space-y-1.5 font-mono text-xs">
+            {liveEvents.map((ev, idx) => (
+              <div
+                key={`${ev.timestamp}-${idx}`}
+                className="flex flex-wrap items-center gap-2 text-slate-300 bg-slate-950/70 rounded px-2.5 py-1.5"
+              >
+                <span className="text-slate-500">
+                  {new Date(ev.timestamp).toLocaleTimeString()}
+                </span>
+                <span className="text-indigo-400">{ev.type}</span>
+                {ev.type === "stage1.activation_complete" && (
+                  <span>
+                    {String(ev.payload.activationName)} ({String(ev.payload.severity)} ·{" "}
+                    {String(ev.payload.latencyMs)}ms)
+                  </span>
+                )}
+                {ev.type === "stage2.tool_call" && (
+                  <span className="text-amber-300">
+                    [{String(ev.payload.activationName)}] {String(ev.payload.toolName)}
+                  </span>
+                )}
+                {ev.type === "run.completed" && (
+                  <span className="text-emerald-300">
+                    severity={String(ev.payload.overallSeverity)} ·{" "}
+                    {String(ev.payload.durationMs)}ms
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {lastRun && (
         <div className="space-y-4">

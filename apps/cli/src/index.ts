@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { Command } from "commander";
-import { MoraghebApiClient, type RunResponse } from "./client.js";
-import { renderRunReport } from "./format.js";
+import type { Severity } from "@moragheb/plugin-sdk";
+import { MoraghebApiClient, type CliStreamEvent, type RunResponse } from "./client.js";
+import { formatSeverityBadge, renderRunReport } from "./format.js";
 
 export function buildCliProgram(
   io: { write: (text: string) => void; writeError: (text: string) => void } = {
@@ -33,20 +34,48 @@ export function buildCliProgram(
     }
   };
 
+  const printStreamEvent = (ev: CliStreamEvent): void => {
+    const opts = program.opts<{ json: boolean }>();
+    if (opts.json) return;
+    if (ev.type === "run.started") {
+      io.write(`→ Started ${String(ev.payload.mode ?? "live")} run (${ev.runId.slice(0, 8)})...`);
+    } else if (ev.type === "stage1.activation_complete") {
+      const sev = (ev.payload.severity ?? "ok") as Severity;
+      io.write(
+        `  ${formatSeverityBadge(sev)} ${String(ev.payload.activationName ?? "plugin")} (${String(ev.payload.pluginType ?? "")} · ${String(ev.payload.latencyMs ?? 0)}ms)`,
+      );
+    } else if (ev.type === "stage2.tool_call") {
+      io.write(
+        `  ⚙ [${String(ev.payload.activationName ?? "")}] calling ${String(ev.payload.toolName ?? "")}...`,
+      );
+    }
+  };
+
   program
     .command("check")
     .description("Run a fast live Stage 1 sweep across enabled plugins (0 LLM tokens)")
     .option("-t, --tag <tags...>", "Filter activations by tag")
     .option("-a, --activation <ids...>", "Filter by activation ID or name")
     .option("--lookback <seconds>", "Lookback window in seconds", "300")
-    .action(async (cmdOpts: { tag?: string[]; activation?: string[]; lookback: string }) => {
-      const result = await getClient().check({
-        tags: cmdOpts.tag,
-        activationIds: cmdOpts.activation,
-        lookbackSeconds: Number(cmdOpts.lookback),
-      });
-      printOutput(result, () => renderRunReport(result));
-    });
+    .option("--stream", "Stream live Stage 1 progress over SSE", false)
+    .action(
+      async (cmdOpts: {
+        tag?: string[];
+        activation?: string[];
+        lookback: string;
+        stream: boolean;
+      }) => {
+        const params = {
+          tags: cmdOpts.tag,
+          activationIds: cmdOpts.activation,
+          lookbackSeconds: Number(cmdOpts.lookback),
+        };
+        const result = cmdOpts.stream
+          ? await getClient().streamRun("/api/runs/check", params, printStreamEvent)
+          : await getClient().check(params);
+        printOutput(result, () => renderRunReport(result));
+      },
+    );
 
   program
     .command("ask")
@@ -56,18 +85,28 @@ export function buildCliProgram(
     .option("-a, --activation <ids...>", "Filter by activation ID or name")
     .option("--lookback <seconds>", "Lookback window in seconds", "300")
     .option("--llm <connectionId>", "Override LLM connection ID")
+    .option("--stream", "Stream live Stage 1 badges and Stage 2 tool calls over SSE", false)
     .action(
       async (
         promptWords: string[],
-        cmdOpts: { tag?: string[]; activation?: string[]; lookback: string; llm?: string },
+        cmdOpts: {
+          tag?: string[];
+          activation?: string[];
+          lookback: string;
+          llm?: string;
+          stream: boolean;
+        },
       ) => {
-        const result = await getClient().ask({
+        const params = {
           prompt: promptWords.join(" "),
           tags: cmdOpts.tag,
           activationIds: cmdOpts.activation,
           lookbackSeconds: Number(cmdOpts.lookback),
           llmConnectionId: cmdOpts.llm,
-        });
+        };
+        const result = cmdOpts.stream
+          ? await getClient().streamRun("/api/runs/ask", params, printStreamEvent)
+          : await getClient().ask(params);
         printOutput(result, () => renderRunReport(result));
       },
     );
@@ -81,6 +120,7 @@ export function buildCliProgram(
     .option("-t, --tag <tags...>", "Filter activations by tag")
     .option("-a, --activation <ids...>", "Filter by activation ID or name")
     .option("--llm <connectionId>", "Override LLM connection ID")
+    .option("--stream", "Stream live forensic progress over SSE", false)
     .action(
       async (cmdOpts: {
         from: string;
@@ -89,15 +129,19 @@ export function buildCliProgram(
         tag?: string[];
         activation?: string[];
         llm?: string;
+        stream: boolean;
       }) => {
-        const result = await getClient().analyze({
+        const params = {
           from: new Date(cmdOpts.from).toISOString(),
           to: new Date(cmdOpts.to).toISOString(),
           prompt: cmdOpts.prompt,
           tags: cmdOpts.tag,
           activationIds: cmdOpts.activation,
           llmConnectionId: cmdOpts.llm,
-        });
+        };
+        const result = cmdOpts.stream
+          ? await getClient().streamRun("/api/runs/analyze", params, printStreamEvent)
+          : await getClient().analyze(params);
         printOutput(result, () => renderRunReport(result));
       },
     );

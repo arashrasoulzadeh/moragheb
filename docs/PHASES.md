@@ -123,7 +123,7 @@ Status legend: `[x]` Done · `[-]` In Progress · `[ ]` Planned
 
 ---
 
-## Phase 6 — CLI & Web Dashboard `[ ]`
+## Phase 6 — CLI & Web Dashboard `[x]`
 
 **Goal:** Deliver fast terminal and browser workflows for live triage, historical forensics, and zero-friction plugin/auth management.
 

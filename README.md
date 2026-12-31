@@ -27,6 +27,21 @@ See full diagrams and specs in:
 
 ## Quick Start (Local Development)
 
+### Developer shortcuts (Make)
+
+Prerequisites: Node.js 22 recommended (minimum 20.19.0), pnpm 9.11.0, and GNU Make. Docker Compose is needed for persistent storage.
+
+```bash
+corepack enable
+make install
+make build
+make demo
+```
+
+For persistent local development, run `make env`, configure the vault key in `.env` as described below, then run `make infra-up`, `make migrate`, and `make dev`.
+
+Run `make help` for available targets, `make check` for type checking and tests, or `make docker-up` for the full Docker stack. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+
 ### Instant Zero-Docker Demo Mode
 
 Want to try Moragheb in 10 seconds without PostgreSQL or Redis?
